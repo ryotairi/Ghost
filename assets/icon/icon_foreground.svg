@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Android adaptive-icon foreground: the glyph alone on a transparent
+       canvas. The glyph is a centered 700x700 square (center 500,500), mapped
+       here to 455 px = 48 dp of the 108 dp layer: that keeps the square
+       frame's corners (the worst case of this geometry) inside the 66 dp
+       adaptive safe circle (corner distance ~33.9 dp) without shrinking the
+       logo needlessly. The background layer paints the black field. -->
+  <g fill="#FFFFFF" transform="translate(512 512) scale(0.65) translate(-500 -500)">
+    <path d="M 150 378 V 150 H 850 V 408 H 718 V 282 H 282 V 378 H 232 V 232 H 768 V 358 H 800 V 200 H 200 V 378 Z"/>
+    <path d="M 150 410 H 390 V 355 L 510 435 L 390 515 V 460 H 150 Z"/>
+    <path d="M 150 492 V 850 H 850 V 448 H 576 V 498 H 800 V 800 H 200 V 492 Z"/>
+    <path d="M 232 492 V 768 H 768 V 530 H 540 V 475 L 420 555 L 540 635 V 580 H 718 V 718 H 282 V 492 Z"/>
+  </g>
+</svg>

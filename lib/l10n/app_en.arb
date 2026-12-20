@@ -1,0 +1,1466 @@
+{
+  "@@locale": "en",
+
+  "navDashboard": "Dashboard",
+  "@navDashboard": {
+    "description": "Main navigation label and Dashboard page app bar title."
+  },
+  "navProfiles": "Profiles",
+  "@navProfiles": {
+    "description": "Main navigation label and Profiles page app bar title."
+  },
+  "navGroups": "Groups",
+  "@navGroups": {
+    "description": "Main navigation label and Groups page app bar title."
+  },
+  "navConnections": "Connections",
+  "@navConnections": {
+    "description": "Main navigation label and Connections page app bar title."
+  },
+  "navLogs": "Logs",
+  "@navLogs": {
+    "description": "Main navigation label and Logs page app bar title."
+  },
+  "navSettings": "Settings",
+  "@navSettings": {
+    "description": "Main navigation label and Settings page app bar title."
+  },
+
+  "commonCancel": "Cancel",
+  "@commonCancel": {
+    "description": "Generic dialog cancel button, shared across pages."
+  },
+  "commonSave": "Save",
+  "@commonSave": {
+    "description": "Generic save button label, shared across pages and dialogs."
+  },
+  "commonAdd": "Add",
+  "@commonAdd": {
+    "description": "Generic add/confirm button label, shared across dialogs."
+  },
+
+  "dashboardStatusDisconnected": "Disconnected",
+  "@dashboardStatusDisconnected": {
+    "description": "Dashboard status line while the tunnel is stopped."
+  },
+  "dashboardStatusConnecting": "Connecting...",
+  "@dashboardStatusConnecting": {
+    "description": "Dashboard status line while the tunnel is starting up."
+  },
+  "dashboardStatusConnected": "Connected",
+  "@dashboardStatusConnected": {
+    "description": "Dashboard status line while the tunnel is running."
+  },
+  "dashboardCheckConnection": "Check connection",
+  "@dashboardCheckConnection": { "description": "Dashboard button querying the public VPN egress IP and country." },
+  "dashboardConnectionResult": "{ip} · {country}",
+  "@dashboardConnectionResult": {
+    "description": "Public VPN egress address and ISO country code.",
+    "placeholders": { "ip": { "type": "String" }, "country": { "type": "String" } }
+  },
+  "dashboardConnectionCheckFailed": "Could not check the connection: {error}",
+  "@dashboardConnectionCheckFailed": {
+    "description": "Snackbar when the public IP lookup fails.",
+    "placeholders": { "error": { "type": "String" } }
+  },
+  "dashboardUpload": "Upload",
+  "@dashboardUpload": {
+    "description": "Rate card label for the upload rate and totals."
+  },
+  "dashboardDownload": "Download",
+  "@dashboardDownload": {
+    "description": "Rate card label for the download rate and totals."
+  },
+  "dashboardDisconnect": "Disconnect",
+  "@dashboardDisconnect": {
+    "description": "Hero button tooltip while connected; stops the tunnel."
+  },
+  "dashboardStarting": "Starting",
+  "@dashboardStarting": {
+    "description": "Hero button tooltip while sing-box is launching."
+  },
+  "dashboardConnect": "Connect",
+  "@dashboardConnect": {
+    "description": "Hero button tooltip while disconnected; starts the tunnel."
+  },
+  "dashboardUptime": "{duration}",
+  "@dashboardUptime": {
+    "description": "Live connection uptime shown under the hero button.",
+    "placeholders": {
+      "duration": { "type": "String" }
+    }
+  },
+  "dashboardWaitingForSingbox": "Waiting for sing-box to report ready...",
+  "@dashboardWaitingForSingbox": {
+    "description": "Hint under the hero button while connecting."
+  },
+  "dashboardTapConnectHint": "Tap the power button to launch the active profile.",
+  "@dashboardTapConnectHint": {
+    "description": "Hint under the hero button when disconnected."
+  },
+  "dashboardTotalLabel": "total {total}",
+  "@dashboardTotalLabel": {
+    "description": "Cumulative traffic line under the rate in a rate card.",
+    "placeholders": {
+      "total": { "type": "String" }
+    }
+  },
+  "dashboardSession": "Session",
+  "@dashboardSession": {
+    "description": "Session card section header."
+  },
+  "dashboardSessionUptime": "Uptime",
+  "@dashboardSessionUptime": {
+    "description": "Session card row label for the connection uptime."
+  },
+  "dashboardConnectionsLabel": "connection(s)",
+  "@dashboardConnectionsLabel": {
+    "description": "Session card row label next to the connection count."
+  },
+  "dashboardSessionTotals": "upload / download totals",
+  "@dashboardSessionTotals": {
+    "description": "Session card row label for the cumulative traffic."
+  },
+  "dashboardNoActiveProfile": "No active profile. Add one on the Profiles page, then come back.",
+  "@dashboardNoActiveProfile": {
+    "description": "Profile hint card when no profile is active."
+  },
+  "dashboardActiveProfile": "Active profile: {name}",
+  "@dashboardActiveProfile": {
+    "description": "Profile hint card showing the active profile name.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "dashboardStats": "Statistics",
+  "@dashboardStats": {
+    "description": "Dashboard button label toggling the compact statistics panel."
+  },
+  "dashboardManageProfiles": "Manage profiles",
+  "@dashboardManageProfiles": {
+    "description": "Dashboard button opening the full Profiles page."
+  },
+
+  "profilesAdd": "Add profile",
+  "@profilesAdd": {
+    "description": "Profiles page FAB and add-profile dialog title."
+  },
+  "profilesScanQr": "Scan QR code",
+  "@profilesScanQr": { "description": "Profiles action opening the Android QR scanner." },
+  "profilesScanUnsupported": "QR scanning is available on Android.",
+  "@profilesScanUnsupported": { "description": "Message when native QR scanning is unavailable." },
+  "profilesScanInvalid": "This QR code is not a supported subscription or proxy link.",
+  "@profilesScanInvalid": { "description": "Message after scanning unsupported QR content." },
+  "profilesShare": "Share",
+  "@profilesShare": { "description": "Profile action opening link and QR sharing." },
+  "profilesShareLink": "Share link",
+  "@profilesShareLink": { "description": "Button opening the system text share sheet." },
+  "profilesCopyLink": "Copy link",
+  "@profilesCopyLink": { "description": "Button copying an exported profile/subscription link." },
+  "profilesShowQr": "Show QR",
+  "@profilesShowQr": { "description": "Button displaying the exported link as a QR code." },
+  "profilesLinkCopied": "Link copied",
+  "@profilesLinkCopied": { "description": "Snackbar after copying an exported link." },
+  "profilesShareUnavailable": "This profile cannot be exported as a single proxy link.",
+  "@profilesShareUnavailable": { "description": "Message when a local outbound type cannot be serialized." },
+  "profilesQrUnavailable": "This link is too large for a QR code or QR generation is unavailable.",
+  "@profilesQrUnavailable": { "description": "Message when native QR generation fails." },
+  "profilesEmpty": "No profiles yet.",
+  "@profilesEmpty": {
+    "description": "Empty-state headline on the Profiles page."
+  },
+  "profilesEmptyHint": "Add a profile to be able to connect.",
+  "@profilesEmptyHint": {
+    "description": "Empty-state hint on the Profiles page."
+  },
+  "profilesDeleteConfirmTitle": "Delete profile?",
+  "@profilesDeleteConfirmTitle": {
+    "description": "Delete-profile confirmation dialog title."
+  },
+  "profilesDeleteConfirmBody": "\"{name}\" will be removed permanently.",
+  "@profilesDeleteConfirmBody": {
+    "description": "Delete-profile confirmation dialog body.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesActiveSnackbar": "\"{name}\" is now the active profile",
+  "@profilesActiveSnackbar": {
+    "description": "Snackbar shown after a profile is set active.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesSetActive": "Set active",
+  "@profilesSetActive": {
+    "description": "Tooltip and menu item to make a profile the active one."
+  },
+  "profilesUpdated": "updated {date}",
+  "@profilesUpdated": {
+    "description": "Profile tile subtitle with the last-update timestamp.",
+    "placeholders": {
+      "date": { "type": "String" }
+    }
+  },
+  "profilesRemoteUrl": "remote: {url}",
+  "@profilesRemoteUrl": {
+    "description": "Profile tile subtitle showing the remote config URL.",
+    "placeholders": {
+      "url": { "type": "String" }
+    }
+  },
+  "profilesActionsTooltip": "Profile actions",
+  "@profilesActionsTooltip": {
+    "description": "Tooltip of the profile tile popup menu button."
+  },
+  "profilesActiveMenu": "Active profile",
+  "@profilesActiveMenu": {
+    "description": "Popup menu item shown for the already-active profile."
+  },
+  "profilesEdit": "Edit",
+  "@profilesEdit": {
+    "description": "Popup menu item opening the profile editor."
+  },
+  "profilesDelete": "Delete",
+  "@profilesDelete": {
+    "description": "Popup menu item and editor button deleting a profile."
+  },
+  "profilesRemoteUrlMode": "Remote URL",
+  "@profilesRemoteUrlMode": {
+    "description": "Segmented-button option: fetch the config from a URL."
+  },
+  "profilesPasteJson": "Paste JSON",
+  "@profilesPasteJson": {
+    "description": "Segmented-button option: paste the config directly."
+  },
+  "profilesName": "Name",
+  "@profilesName": {
+    "description": "Profile name field label in the add dialog and editor."
+  },
+  "profilesConfigUrl": "Config URL",
+  "@profilesConfigUrl": {
+    "description": "Remote config URL field label in the add dialog."
+  },
+  "profilesConfigUrlHint": "https://example.com/config.json or happ://crypt/...",
+  "@profilesConfigUrlHint": {
+    "description": "Remote config URL field hint (crypt links are accepted too)."
+  },
+  "profilesEncryptedLinkDetected": "Encrypted link detected",
+  "@profilesEncryptedLinkDetected": { "description": "Short notice below the add-profile URL field when a supported encrypted link is detected." },
+  "profilesDecryptLink": "Decrypt",
+  "@profilesDecryptLink": { "description": "Button replacing an encrypted subscription link with its decrypted value." },
+  "profilesConfigLabel": "Config (sing-box JSON or share links)",
+  "@profilesConfigLabel": {
+    "description": "Config content field label in the add dialog and editor."
+  },
+  "profilesConfigHint": "{ \"outbounds\": [ ... ] } or vless://...",
+  "@profilesConfigHint": {
+    "description": "Config content field hint in the add dialog."
+  },
+  "profilesInvalidConfig": "Config is not a valid sing-box JSON config or subscription.",
+  "@profilesInvalidConfig": {
+    "description": "Error when pasted content is not a config or subscription."
+  },
+  "profilesJsonEmpty": "JSON object is empty",
+  "@profilesJsonEmpty": {
+    "description": "Validation reason when the pasted JSON object has no entries."
+  },
+  "profilesJsonObjectExpected": "Expected a JSON object",
+  "@profilesJsonObjectExpected": {
+    "description": "Validation reason when the pasted content is not a JSON object."
+  },
+  "profilesInvalidFetched": "Fetched content is not a valid config or subscription:\n{detail}",
+  "@profilesInvalidFetched": {
+    "description": "Error when fetched content is not a config or subscription.",
+    "placeholders": {
+      "detail": { "type": "String" }
+    }
+  },
+  "profilesFetchFailed": "Fetch failed: {error}",
+  "@profilesFetchFailed": {
+    "description": "Error when the remote config cannot be fetched.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "profilesNameRequired": "Please enter a profile name.",
+  "@profilesNameRequired": {
+    "description": "Error when adding a profile without a name."
+  },
+  "profilesAddedSnackbar": "Profile \"{name}\" added",
+  "@profilesAddedSnackbar": {
+    "description": "Snackbar shown after a profile is added.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesInvalidEditorConfig": "Invalid config: {reason}",
+  "@profilesInvalidEditorConfig": {
+    "description": "Editor error showing why the config is invalid.",
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "profilesNameEmpty": "Name must not be empty.",
+  "@profilesNameEmpty": {
+    "description": "Editor error when saving without a name."
+  },
+  "profilesSavedSnackbar": "Profile \"{name}\" saved",
+  "@profilesSavedSnackbar": {
+    "description": "Snackbar shown after a profile is saved in the editor.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesDeletedSnackbar": "Profile deleted",
+  "@profilesDeletedSnackbar": {
+    "description": "Snackbar shown after a profile is deleted."
+  },
+  "profilesEditorTitle": "Edit profile",
+  "@profilesEditorTitle": {
+    "description": "Profile editor page app bar title."
+  },
+  "profilesDiscardTooltip": "Discard changes",
+  "@profilesDiscardTooltip": {
+    "description": "Tooltip of the editor close/discard action."
+  },
+  "profilesFetchedFrom": "Fetched from: {url}",
+  "@profilesFetchedFrom": {
+    "description": "Editor line showing the profile's remote source URL.",
+    "placeholders": {
+      "url": { "type": "String" }
+    }
+  },
+  "profilesUpdateSubscription": "Update subscription",
+  "@profilesUpdateSubscription": {
+    "description": "Popup menu item re-fetching the profile's subscription URL."
+  },
+  "profilesUpdating": "Updating {name}...",
+  "@profilesUpdating": {
+    "description": "Progress snackbar while a profile's subscription is refreshed.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesUpdateOk": "Updated {name}",
+  "@profilesUpdateOk": {
+    "description": "Snackbar shown after a profile's subscription is refreshed.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profilesUpdateFailed": "Update failed: {error}",
+  "@profilesUpdateFailed": {
+    "description": "Snackbar when refreshing a profile's subscription fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "profilesCryptUnsupported": "This encrypted link type is not supported yet.",
+  "@profilesCryptUnsupported": {
+    "description": "Error when a crypt link uses an encrypted scheme this app has no keys for (e.g. incy)."
+  },
+  "profilesCryptInvalid": "Could not decrypt the subscription link.",
+  "@profilesCryptInvalid": {
+    "description": "Error when a crypt link is malformed or no bundled key decrypts it."
+  },
+  "profilesUpdateAll": "Update all subscriptions",
+  "@profilesUpdateAll": {
+    "description": "Tooltip of the app-bar action refreshing every subscription."
+  },
+  "profilesUpdatingAll": "Updating subscriptions...",
+  "@profilesUpdatingAll": {
+    "description": "Progress snackbar while all subscriptions are refreshed."
+  },
+  "profilesUpdateAllResult": "Updated {updated} of {total} subscriptions",
+  "@profilesUpdateAllResult": {
+    "description": "Snackbar reporting the subscription refresh results.",
+    "placeholders": {
+      "updated": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "profilesNoSubscriptions": "No subscriptions to update",
+  "@profilesNoSubscriptions": {
+    "description": "Snackbar when no profile has a remote URL to refresh."
+  },
+
+  "groupsTestAllTooltip": "Test all delays",
+  "@groupsTestAllTooltip": {
+    "description": "Tooltip of the groups page test-all action."
+  },
+  "groupsRefreshTooltip": "Refresh",
+  "@groupsRefreshTooltip": {
+    "description": "Tooltip of the groups page refresh action."
+  },
+  "groupsEmpty": "No proxy groups in the active config.",
+  "@groupsEmpty": {
+    "description": "Empty-state headline when the config has no groups."
+  },
+  "groupsLoadFailed": "Failed to load proxies: {error}",
+  "@groupsLoadFailed": {
+    "description": "Groups page error when loading proxies fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "groupsSelectionFailed": "Selection failed: {error}",
+  "@groupsSelectionFailed": {
+    "description": "Snackbar when selecting a group member fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "groupsSubtitle": "{type} - {selection} - {count} nodes",
+  "@groupsSubtitle": {
+    "description": "Group tile subtitle: type, current selection, member count.",
+    "placeholders": {
+      "type": { "type": "String" },
+      "selection": { "type": "String" },
+      "count": { "type": "int" }
+    }
+  },
+  "groupsTimeout": "timeout",
+  "@groupsTimeout": {
+    "description": "Delay badge label when the delay test timed out."
+  },
+  "groupsTestGroupTooltip": "Test group delays",
+  "@groupsTestGroupTooltip": {
+    "description": "Tooltip of the per-group delay test action."
+  },
+  "groupsTestDelayTooltip": "Test delay",
+  "@groupsTestDelayTooltip": {
+    "description": "Tooltip of the per-member delay test action."
+  },
+  "groupsNothingSelected": "nothing selected",
+  "@groupsNothingSelected": {
+    "description": "Group subtitle fragment when no member is selected."
+  },
+  "groupsConnectToInspect": "Connect to inspect proxy groups.",
+  "@groupsConnectToInspect": {
+    "description": "Groups page empty-state headline while disconnected."
+  },
+  "groupsClashApiHint": "The Clash API is only reachable while sing-box runs.",
+  "@groupsClashApiHint": {
+    "description": "Groups page empty-state hint while disconnected."
+  },
+  "groupsRetry": "Retry",
+  "@groupsRetry": {
+    "description": "Retry button on the groups error view."
+  },
+
+  "serverSelectionHint": "Choose a server. Each subscription has its own group; standalone profiles are collected under Ungrouped.",
+  "@serverSelectionHint": {
+    "description": "Hint at the top of the offline server picker shown on the Groups page and the Dashboard (subscriptions grouped per card, standalone profiles under the Ungrouped card)."
+  },
+  "serverSelectionGroupSubtitle": "{selected} - {count} servers",
+  "@serverSelectionGroupSubtitle": {
+    "description": "Subscription group subtitle: the effective selected server tag and the server count.",
+    "placeholders": {
+      "selected": { "type": "String" },
+      "count": { "type": "int" }
+    }
+  },
+  "serverSelectionEmpty": "No servers to choose yet.",
+  "@serverSelectionEmpty": {
+    "description": "Server picker empty-state headline when no profile offers selectable servers."
+  },
+  "serverSelectionEmptyHint": "Add a config or subscription on the Profiles page.",
+  "@serverSelectionEmptyHint": {
+    "description": "Server picker empty-state hint pointing at the Profiles page."
+  },
+
+  "serverSelectionUngrouped": "Ungrouped",
+  "@serverSelectionUngrouped": {
+    "description": "Title of the single group collecting every ordinary (standalone) profile's servers in the offline server picker."
+  },
+
+  "connectionsRefreshFailed": "Refresh failed: {error}",
+  "@connectionsRefreshFailed": {
+    "description": "Connections page error when refreshing fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "connectionsCloseFailed": "Close failed: {error}",
+  "@connectionsCloseFailed": {
+    "description": "Snackbar when closing one connection fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "connectionsCloseAllFailed": "Close all failed: {error}",
+  "@connectionsCloseAllFailed": {
+    "description": "Snackbar when closing all connections fails.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "connectionsRefreshTooltip": "Refresh now",
+  "@connectionsRefreshTooltip": {
+    "description": "Tooltip of the connections page refresh action."
+  },
+  "connectionsCloseAllTooltip": "Close all connections",
+  "@connectionsCloseAllTooltip": {
+    "description": "Tooltip of the close-all-connections action."
+  },
+  "connectionsEmpty": "No active connections.",
+  "@connectionsEmpty": {
+    "description": "Empty-state headline when no connections are open."
+  },
+  "connectionsActiveCount": "{count} active",
+  "@connectionsActiveCount": {
+    "description": "Count of active connections above the list.",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "connectionsTotals": "up {up} / down {down}",
+  "@connectionsTotals": {
+    "description": "Session upload/download totals above the list.",
+    "placeholders": {
+      "up": { "type": "String" },
+      "down": { "type": "String" }
+    }
+  },
+  "connectionsUnknownHost": "unknown host",
+  "@connectionsUnknownHost": {
+    "description": "Connection tile host fallback when nothing is known."
+  },
+  "connectionsCloseTooltip": "Close connection",
+  "@connectionsCloseTooltip": {
+    "description": "Tooltip of the per-connection close button."
+  },
+  "connectionsChains": "chains: {chains}",
+  "@connectionsChains": {
+    "description": "Connection tile line showing the proxy chains.",
+    "placeholders": {
+      "chains": { "type": "String" }
+    }
+  },
+  "connectionsRule": "rule: {rule}",
+  "@connectionsRule": {
+    "description": "Connection tile line showing the matched rule.",
+    "placeholders": {
+      "rule": { "type": "String" }
+    }
+  },
+  "connectionsConnectToInspect": "Connect to inspect active connections.",
+  "@connectionsConnectToInspect": {
+    "description": "Connections page empty-state headline while disconnected."
+  },
+  "connectionsSingboxHint": "The connection table is served by the running sing-box.",
+  "@connectionsSingboxHint": {
+    "description": "Connections page empty-state hint while disconnected."
+  },
+
+  "logsExitSelectMode": "Exit text selection mode",
+  "@logsExitSelectMode": {
+    "description": "Tooltip while the logs page is in text selection mode."
+  },
+  "logsSelectAll": "Select all text",
+  "@logsSelectAll": {
+    "description": "Tooltip to enter the logs page text selection mode."
+  },
+  "logsCopyAllTooltip": "Copy all logs",
+  "@logsCopyAllTooltip": {
+    "description": "Tooltip of the logs page copy-all action."
+  },
+  "logsCopied": "Logs copied",
+  "@logsCopied": {
+    "description": "Snackbar shown after logs are copied to the clipboard."
+  },
+  "logsAutoScrollOn": "Auto-scroll: on",
+  "@logsAutoScrollOn": {
+    "description": "Tooltip while log auto-scroll is enabled."
+  },
+  "logsAutoScrollOff": "Auto-scroll: off",
+  "@logsAutoScrollOff": {
+    "description": "Tooltip while log auto-scroll is disabled."
+  },
+  "logsClearTooltip": "Clear logs",
+  "@logsClearTooltip": {
+    "description": "Tooltip of the logs page clear action."
+  },
+  "logsFilterAll": "all",
+  "@logsFilterAll": {
+    "description": "Log filter chip label: every level."
+  },
+  "logsFilterProcess": "process",
+  "@logsFilterProcess": {
+    "description": "Log filter chip label: process output entries."
+  },
+  "logsFilterDebug": "debug",
+  "@logsFilterDebug": {
+    "description": "Log filter chip label: debug entries."
+  },
+  "logsFilterInfo": "info",
+  "@logsFilterInfo": {
+    "description": "Log filter chip label: info entries."
+  },
+  "logsFilterWarning": "warning",
+  "@logsFilterWarning": {
+    "description": "Log filter chip label: warning entries."
+  },
+  "logsFilterError": "error",
+  "@logsFilterError": {
+    "description": "Log filter chip label: error entries."
+  },
+  "logsStreaming": "Streaming API logs",
+  "@logsStreaming": {
+    "description": "Status line while the API log stream is attached."
+  },
+  "logsNotStreaming": "Not streaming - connect to attach the API log stream",
+  "@logsNotStreaming": {
+    "description": "Status line while the API log stream is not attached."
+  },
+  "logsEntriesCount": "{count} entries",
+  "@logsEntriesCount": {
+    "description": "Count of filtered log entries in the status line.",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "logsEmpty": "No log entries for this filter yet.",
+  "@logsEmpty": {
+    "description": "Empty-state headline for the filtered log list."
+  },
+
+  "settingsSavedSnackbar": "Settings saved - applies on next connect",
+  "@settingsSavedSnackbar": {
+    "description": "Snackbar shown after the settings form is saved."
+  },
+  "settingsTabGeneral": "General",
+  "@settingsTabGeneral": {
+    "description": "Settings tab label: general options."
+  },
+  "settingsTabApps": "Apps",
+  "@settingsTabApps": {
+    "description": "Settings tab label: per-app split tunneling."
+  },
+  "settingsTabRoutes": "Routes",
+  "@settingsTabRoutes": {
+    "description": "Settings tab label: user routing rules."
+  },
+  "settingsSectionInbound": "Local proxy inbound",
+  "@settingsSectionInbound": {
+    "description": "Settings section header for local inbound listeners."
+  },
+  "settingsInboundSubtitle": "Local proxies your apps connect to - each type can run simultaneously on its own port",
+  "@settingsInboundSubtitle": {
+    "description": "Settings section description for local inbound listeners."
+  },
+  "settingsListenAddress": "Listen address",
+  "@settingsListenAddress": {
+    "description": "Inbound listen address field label."
+  },
+  "settingsListenAddressError": "Enter a listen address (e.g. 127.0.0.1)",
+  "@settingsListenAddressError": {
+    "description": "Validation error for an empty listen address."
+  },
+  "settingsPort": "Port",
+  "@settingsPort": {
+    "description": "Inbound port field label."
+  },
+  "settingsPortRangeError": "Port must be between 1 and 65535",
+  "@settingsPortRangeError": {
+    "description": "Validation error for an out-of-range port."
+  },
+  "settingsUsernameLabel": "Username (optional)",
+  "@settingsUsernameLabel": {
+    "description": "Inbound username field label."
+  },
+  "settingsUsernameHelper": "Leave empty to disable inbound auth",
+  "@settingsUsernameHelper": {
+    "description": "Helper text under the inbound username field."
+  },
+  "settingsPasswordLabel": "Password (optional)",
+  "@settingsPasswordLabel": {
+    "description": "Inbound password field label."
+  },
+  "settingsSectionVpn": "VPN (Android)",
+  "@settingsSectionVpn": {
+    "description": "Settings section header for the Android VPN tun stack."
+  },
+  "settingsVpnSubtitle": "TCP/IP stack of the tun interface the Android VPN service opens - applies on the next connect",
+  "@settingsVpnSubtitle": {
+    "description": "Settings section description for the Android VPN tun stack."
+  },
+  "settingsTunStackLabel": "TUN stack",
+  "@settingsTunStackLabel": {
+    "description": "TUN stack dropdown label."
+  },
+  "settingsTunStackHelper": "sing-box tun.stack (Android VPN only)",
+  "@settingsTunStackHelper": {
+    "description": "Helper text under the TUN stack dropdown."
+  },
+  "settingsTunStackSystemHint": "system: kernel stack (needs root)",
+  "@settingsTunStackSystemHint": {
+    "description": "TUN stack dropdown subtitle for the system option."
+  },
+  "settingsTunStackMixedHint": "mixed: gvisor TCP + system UDP",
+  "@settingsTunStackMixedHint": {
+    "description": "TUN stack dropdown subtitle for the mixed option."
+  },
+  "settingsTunStackGvisorHint": "gvisor: userspace TCP+UDP (recommended)",
+  "@settingsTunStackGvisorHint": {
+    "description": "TUN stack dropdown subtitle for the gvisor option."
+  },
+  "settingsSniffer": "Sniffer",
+  "@settingsSniffer": {
+    "description": "Switch title: sniff protocol and hostname of inbound connections."
+  },
+  "settingsSnifferSubtitle": "Sniff protocol and hostname of inbound connections (tun and local proxies)",
+  "@settingsSnifferSubtitle": {
+    "description": "Switch subtitle for the sniffer option."
+  },
+  "settingsSectionDns": "DNS",
+  "@settingsSectionDns": {
+    "description": "Settings section header for DNS servers and strategy."
+  },
+  "settingsDnsSubtitle": "Servers for the sing-box dns section - applied when the connected profile has none of its own",
+  "@settingsDnsSubtitle": {
+    "description": "Settings section description for DNS servers."
+  },
+  "settingsDnsTypeLabel": "Type",
+  "@settingsDnsTypeLabel": {
+    "description": "DNS server row type dropdown label."
+  },
+  "settingsDnsAddressLabel": "Address",
+  "@settingsDnsAddressLabel": {
+    "description": "DNS server row address field label."
+  },
+  "settingsDnsLocalHint": "(OS resolver)",
+  "@settingsDnsLocalHint": {
+    "description": "Address field hint for the local DNS type."
+  },
+  "settingsDnsAddressHintIp": "8.8.8.8",
+  "@settingsDnsAddressHintIp": {
+    "description": "Address field hint sample for udp/tcp DNS types."
+  },
+  "settingsDnsAddressHintDoh": "dns.google",
+  "@settingsDnsAddressHintDoh": {
+    "description": "Address field hint sample for tls/quic DNS types."
+  },
+  "settingsDnsLocalHelper": "Uses the OS resolver",
+  "@settingsDnsLocalHelper": {
+    "description": "Helper text for the local DNS type row."
+  },
+  "settingsDnsAddressError": "Enter the DNS server address",
+  "@settingsDnsAddressError": {
+    "description": "Validation error for an empty remote DNS address."
+  },
+  "settingsRemoveServerTooltip": "Remove server",
+  "@settingsRemoveServerTooltip": {
+    "description": "Tooltip of the DNS server row delete button."
+  },
+  "settingsDnsPortDefault53": "Default port 53",
+  "@settingsDnsPortDefault53": {
+    "description": "Helper text: DNS transport default port 53."
+  },
+  "settingsDnsPortDefault853": "Default port 853",
+  "@settingsDnsPortDefault853": {
+    "description": "Helper text: DNS transport default port 853."
+  },
+  "settingsAddServer": "Add server",
+  "@settingsAddServer": {
+    "description": "Button appending a new DNS server row."
+  },
+  "settingsDnsStrategyLabel": "DNS strategy",
+  "@settingsDnsStrategyLabel": {
+    "description": "DNS strategy dropdown label."
+  },
+  "settingsDnsStrategyHelper": "Preferred IP version for DNS answers (dns.strategy)",
+  "@settingsDnsStrategyHelper": {
+    "description": "Helper text under the DNS strategy dropdown."
+  },
+  "settingsDnsHijack": "Intercept DNS requests",
+  "@settingsDnsHijack": {
+    "description": "Switch title: hijack DNS so the configured servers answer."
+  },
+  "settingsDnsHijackSubtitle": "Answer DNS queries sent to any server with the DNS servers configured above",
+  "@settingsDnsHijackSubtitle": {
+    "description": "Switch subtitle for the DNS hijack option."
+  },
+  "settingsSectionConnection": "Connection",
+  "@settingsSectionConnection": {
+    "description": "Settings section header for the Clash API parameters."
+  },
+  "settingsClashApiUrlLabel": "Clash API URL",
+  "@settingsClashApiUrlLabel": {
+    "description": "Clash API URL field label."
+  },
+  "settingsClashApiSecretLabel": "Clash API secret",
+  "@settingsClashApiSecretLabel": {
+    "description": "Clash API secret field label."
+  },
+  "settingsClashSecretHelper": "Leave empty when the API has no secret",
+  "@settingsClashSecretHelper": {
+    "description": "Helper text under the Clash API secret field."
+  },
+  "settingsLogLevelLabel": "Log level",
+  "@settingsLogLevelLabel": {
+    "description": "Log level dropdown label."
+  },
+  "settingsSystemProxy": "Enable system proxy",
+  "@settingsSystemProxy": {
+    "description": "Switch title: point the OS proxy at the mixed port."
+  },
+  "settingsSystemProxySubtitle": "Point the OS proxy at the mixed port while connected",
+  "@settingsSystemProxySubtitle": {
+    "description": "Switch subtitle for the system proxy option."
+  },
+  "settingsSaveButton": "Save settings",
+  "@settingsSaveButton": {
+    "description": "Button persisting the settings form."
+  },
+  "settingsSectionAppearance": "Appearance",
+  "@settingsSectionAppearance": {
+    "description": "Settings section header for the theme mode."
+  },
+  "settingsThemeSystem": "Follow system",
+  "@settingsThemeSystem": {
+    "description": "Theme mode option: follow the OS setting."
+  },
+  "settingsThemeLight": "Light",
+  "@settingsThemeLight": {
+    "description": "Theme mode option: light theme."
+  },
+  "settingsThemeDark": "Dark",
+  "@settingsThemeDark": {
+    "description": "Theme mode option: dark theme."
+  },
+  "settingsSectionAccent": "Accent color",
+  "@settingsSectionAccent": {
+    "description": "Settings section header for the accent color picker."
+  },
+  "settingsAccentSubtitle": "Tints buttons, highlights and switches.",
+  "@settingsAccentSubtitle": {
+    "description": "Settings section description for the accent color picker."
+  },
+  "settingsAccentSystem": "System",
+  "@settingsAccentSystem": {
+    "description": "Accent color option: the platform accent (Android 12+)."
+  },
+  "settingsAccentViolet": "Violet",
+  "@settingsAccentViolet": {
+    "description": "Accent color option: the brand violet."
+  },
+  "settingsAccentBlue": "Blue",
+  "@settingsAccentBlue": {
+    "description": "Accent color option: blue."
+  },
+  "settingsAccentTeal": "Teal",
+  "@settingsAccentTeal": {
+    "description": "Accent color option: teal."
+  },
+  "settingsAccentGreen": "Green",
+  "@settingsAccentGreen": {
+    "description": "Accent color option: green."
+  },
+  "settingsAccentAmber": "Amber",
+  "@settingsAccentAmber": {
+    "description": "Accent color option: amber."
+  },
+  "settingsAccentOrange": "Orange",
+  "@settingsAccentOrange": {
+    "description": "Accent color option: orange."
+  },
+  "settingsAccentRed": "Red",
+  "@settingsAccentRed": {
+    "description": "Accent color option: red."
+  },
+  "settingsAccentPink": "Pink",
+  "@settingsAccentPink": {
+    "description": "Accent color option: pink."
+  },
+  "settingsAccentSystemUnavailable": "System accent is available on Android 12+; the default violet is used otherwise.",
+  "@settingsAccentSystemUnavailable": {
+    "description": "Info line when the system accent is unavailable on this platform."
+  },
+  "settingsAmoled": "Pure black (AMOLED)",
+  "@settingsAmoled": {
+    "description": "Switch title: true-black surfaces in the dark theme."
+  },
+  "settingsAmoledSubtitle": "Uses true black surfaces in the dark theme to save power on OLED screens.",
+  "@settingsAmoledSubtitle": {
+    "description": "Switch subtitle for the AMOLED option."
+  },
+  "settingsSectionAbout": "About",
+  "@settingsSectionAbout": {
+    "description": "Settings section header for the about card."
+  },
+  "settingsGhostClient": "ghost client",
+  "@settingsGhostClient": {
+    "description": "About card app display name."
+  },
+  "settingsGhostClientSubtitle": "Material 3 client for sing-box",
+  "@settingsGhostClientSubtitle": {
+    "description": "About card app subtitle."
+  },
+  "settingsAboutThisApp": "About",
+  "@settingsAboutThisApp": {
+    "description": "About list tile opening the platform about dialog."
+  },
+  "settingsAboutLegalese": "GUI client for sing-box.",
+  "@settingsAboutLegalese": {
+    "description": "Legalese line inside the platform about dialog."
+  },
+  "settingsBackendTitle": "Backend",
+  "@settingsBackendTitle": {
+    "description": "Backend list tile title in the about card."
+  },
+  "settingsBackendSubtitle": "sing-box subprocess + Clash REST/WS client (lib/backend)",
+  "@settingsBackendSubtitle": {
+    "description": "Backend list tile subtitle in the about card."
+  },
+  "settingsClashApiNote": "Some changes take effect on the next connection.",
+  "@settingsClashApiNote": {
+    "description": "Footnote under the settings list about deferred effects."
+  },
+
+  "settingsRoutesDescription": "Rules are inserted above the profile's own rules; reconnect to apply.",
+  "@settingsRoutesDescription": {
+    "description": "Routes tab hint about rule priority and reconnection."
+  },
+  "settingsRoutesAddRule": "Add rule",
+  "@settingsRoutesAddRule": {
+    "description": "Routes tab add-rule button and editor dialog title."
+  },
+  "settingsRoutesEnabledTooltip": "Enabled",
+  "@settingsRoutesEnabledTooltip": {
+    "description": "Tooltip of the rule enabled switch."
+  },
+  "settingsRoutesEditRule": "Edit rule",
+  "@settingsRoutesEditRule": {
+    "description": "Tooltip of the rule edit button and editor dialog title."
+  },
+  "settingsRoutesDeleteRule": "Delete rule",
+  "@settingsRoutesDeleteRule": {
+    "description": "Tooltip of the rule delete button."
+  },
+  "settingsRoutesMoveUp": "Move up",
+  "@settingsRoutesMoveUp": {
+    "description": "Tooltip of the rule move-up button."
+  },
+  "settingsRoutesMoveDown": "Move down",
+  "@settingsRoutesMoveDown": {
+    "description": "Tooltip of the rule move-down button."
+  },
+  "settingsRoutesMatchAll": "match all",
+  "@settingsRoutesMatchAll": {
+    "description": "Rule title/summary fallback when no matcher is set."
+  },
+  "settingsRoutesSummaryDomains": "domains: {domains}",
+  "@settingsRoutesSummaryDomains": {
+    "description": "Rule summary segment for domain matchers.",
+    "placeholders": {
+      "domains": { "type": "String" }
+    }
+  },
+  "settingsRoutesSummaryIp": "ip: {ip}",
+  "@settingsRoutesSummaryIp": {
+    "description": "Rule summary segment for IP CIDR matchers.",
+    "placeholders": {
+      "ip": { "type": "String" }
+    }
+  },
+  "settingsRoutesSummaryPorts": "ports: {ports}",
+  "@settingsRoutesSummaryPorts": {
+    "description": "Rule summary segment for port matchers.",
+    "placeholders": {
+      "ports": { "type": "String" }
+    }
+  },
+  "settingsRoutesSummaryNet": "net: {net}",
+  "@settingsRoutesSummaryNet": {
+    "description": "Rule summary segment for the network matcher.",
+    "placeholders": {
+      "net": { "type": "String" }
+    }
+  },
+  "settingsRoutesSummaryProto": "proto: {proto}",
+  "@settingsRoutesSummaryProto": {
+    "description": "Rule summary segment for the protocol matcher.",
+    "placeholders": {
+      "proto": { "type": "String" }
+    }
+  },
+  "settingsRoutesSummaryApps": "apps: {apps}",
+  "@settingsRoutesSummaryApps": {
+    "description": "Rule summary segment for package (app) matchers.",
+    "placeholders": {
+      "apps": { "type": "String" }
+    }
+  },
+  "settingsRoutesNameLabel": "Name (optional)",
+  "@settingsRoutesNameLabel": {
+    "description": "Rule name field label in the editor dialog."
+  },
+  "settingsRoutesActionProxy": "Proxy",
+  "@settingsRoutesActionProxy": {
+    "description": "Rule action segment: route through the proxy."
+  },
+  "settingsRoutesActionDirect": "Bypass",
+  "@settingsRoutesActionDirect": {
+    "description": "Rule action segment: connect directly."
+  },
+  "settingsRoutesActionBlock": "Block",
+  "@settingsRoutesActionBlock": {
+    "description": "Rule action segment: block the connection."
+  },
+  "settingsRoutesDomainsLabel": "Domains",
+  "@settingsRoutesDomainsLabel": {
+    "description": "Rule domain matcher field label."
+  },
+  "settingsRoutesDomainsHint": "example.com, full:exact.com, keyword:ads",
+  "@settingsRoutesDomainsHint": {
+    "description": "Rule domain matcher field hint."
+  },
+  "settingsRoutesDomainsHelper": "Plain = suffix match, full: = exact match, keyword: = substring",
+  "@settingsRoutesDomainsHelper": {
+    "description": "Domain matcher helper text explaining the prefixes."
+  },
+  "settingsRoutesIpCidrsLabel": "IP CIDRs",
+  "@settingsRoutesIpCidrsLabel": {
+    "description": "Rule IP CIDR matcher field label."
+  },
+  "settingsRoutesIpCidrsHint": "203.0.113.0/24, 2001:db8::/32",
+  "@settingsRoutesIpCidrsHint": {
+    "description": "Rule IP CIDR matcher field hint."
+  },
+  "settingsRoutesPortsLabel": "Ports",
+  "@settingsRoutesPortsLabel": {
+    "description": "Rule port matcher field label."
+  },
+  "settingsRoutesPortsHint": "80,443,8000-9000",
+  "@settingsRoutesPortsHint": {
+    "description": "Rule port matcher field hint."
+  },
+  "settingsRoutesNetworkLabel": "Network",
+  "@settingsRoutesNetworkLabel": {
+    "description": "Rule network dropdown label."
+  },
+  "settingsRoutesProtocolLabel": "Protocol",
+  "@settingsRoutesProtocolLabel": {
+    "description": "Rule protocol dropdown label."
+  },
+  "settingsRoutesAny": "Any",
+  "@settingsRoutesAny": {
+    "description": "Network/protocol dropdown option: no restriction."
+  },
+  "settingsRoutesTcp": "TCP",
+  "@settingsRoutesTcp": {
+    "description": "Rule network dropdown option: TCP."
+  },
+  "settingsRoutesUdp": "UDP",
+  "@settingsRoutesUdp": {
+    "description": "Rule network dropdown option: UDP."
+  },
+  "settingsRoutesHttp": "HTTP",
+  "@settingsRoutesHttp": {
+    "description": "Rule protocol dropdown option: HTTP."
+  },
+  "settingsRoutesTls": "TLS",
+  "@settingsRoutesTls": {
+    "description": "Rule protocol dropdown option: TLS."
+  },
+  "settingsRoutesQuic": "QUIC",
+  "@settingsRoutesQuic": {
+    "description": "Rule protocol dropdown option: QUIC."
+  },
+  "settingsRoutesDns": "DNS",
+  "@settingsRoutesDns": {
+    "description": "Rule protocol dropdown option: DNS."
+  },
+  "settingsRoutesPackagesLabel": "App package names",
+  "@settingsRoutesPackagesLabel": {
+    "description": "Rule package (app) matcher field label."
+  },
+  "settingsRoutesPackagesHint": "com.example.app, com.other.app",
+  "@settingsRoutesPackagesHint": {
+    "description": "Rule package matcher field hint."
+  },
+  "settingsRoutesPackagesHelper": "Android only - matches the app a connection comes from",
+  "@settingsRoutesPackagesHelper": {
+    "description": "Package matcher helper text."
+  },
+  "settingsRoutesProfileLabel": "Profile",
+  "@settingsRoutesProfileLabel": {
+    "description": "Rule proxy profile dropdown label (which saved profile the rule routes through)."
+  },
+  "settingsRoutesProfileActive": "Active profile",
+  "@settingsRoutesProfileActive": {
+    "description": "Rule proxy profile dropdown option: the active profile."
+  },
+
+  "settingsAppsModeProxyDesc": "Selected apps use the proxy.",
+  "@settingsAppsModeProxyDesc": {
+    "description": "Split-tunneling mode description for proxy mode."
+  },
+  "settingsAppsModeBypassDesc": "Selected apps connect directly.",
+  "@settingsAppsModeBypassDesc": {
+    "description": "Split-tunneling mode description for bypass mode."
+  },
+  "settingsAppsModeOffDesc": "All apps use the proxy.",
+  "@settingsAppsModeOffDesc": {
+    "description": "Split-tunneling mode description for off mode."
+  },
+  "settingsAppsEmptyProxyClause": "in proxy mode every app except ghost itself would use the tunnel",
+  "@settingsAppsEmptyProxyClause": {
+    "description": "Empty-package-list clause for proxy mode."
+  },
+  "settingsAppsEmptyBypassClause": "in bypass mode every app except ghost itself connects through the tunnel",
+  "@settingsAppsEmptyBypassClause": {
+    "description": "Empty-package-list clause for bypass mode."
+  },
+  "settingsAppsEmptyOffClause": "nothing is filtered and every app except ghost itself uses the tunnel",
+  "@settingsAppsEmptyOffClause": {
+    "description": "Empty-package-list clause for off mode."
+  },
+  "settingsAppsDesktopNote": "Split tunneling applies to the Android VPN build - the desktop build ignores it (settings remain editable).",
+  "@settingsAppsDesktopNote": {
+    "description": "Info line shown on non-Android platforms."
+  },
+  "settingsAppsSectionTitle": "Split tunneling",
+  "@settingsAppsSectionTitle": {
+    "description": "Apps tab section header."
+  },
+  "settingsAppsSubtitle": "Filter the Android VPN tunnel by app - applies on the next connect",
+  "@settingsAppsSubtitle": {
+    "description": "Apps tab section description."
+  },
+  "settingsAppsModeOffLabel": "Off",
+  "@settingsAppsModeOffLabel": {
+    "description": "Split-tunneling segment: filtering off."
+  },
+  "settingsAppsModeProxyLabel": "Proxy",
+  "@settingsAppsModeProxyLabel": {
+    "description": "Split-tunneling segment: proxy the selected apps."
+  },
+  "settingsAppsModeBypassLabel": "Bypass",
+  "@settingsAppsModeBypassLabel": {
+    "description": "Split-tunneling segment: bypass the selected apps."
+  },
+  "settingsAppsEmptyList": "No apps selected.",
+  "@settingsAppsEmptyList": {
+    "description": "Empty state when the selected package list is empty."
+  },
+  "settingsAppsAddButton": "Add apps",
+  "@settingsAppsAddButton": {
+    "description": "Button opening the installed-apps picker and its title."
+  },
+  "settingsAppsExportButton": "Export",
+  "@settingsAppsExportButton": {
+    "description": "Button copying the package list to the clipboard."
+  },
+  "settingsAppsImportButton": "Import",
+  "@settingsAppsImportButton": {
+    "description": "Button importing packages from the clipboard."
+  },
+  "settingsAppsRemoveTooltip": "Remove app",
+  "@settingsAppsRemoveTooltip": {
+    "description": "Tooltip of the package row delete button."
+  },
+  "settingsAppsCopiedSnackbar": "{count} package IDs copied",
+  "@settingsAppsCopiedSnackbar": {
+    "description": "Snackbar shown after exporting the package list.",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "settingsAppsClipboardEmpty": "Clipboard has no package list",
+  "@settingsAppsClipboardEmpty": {
+    "description": "Snackbar when the clipboard has nothing to import."
+  },
+  "settingsAppsImportedSnackbar": "Imported {added} ({ignored} ignored)",
+  "@settingsAppsImportedSnackbar": {
+    "description": "Snackbar reporting the clipboard import results.",
+    "placeholders": {
+      "added": { "type": "int" },
+      "ignored": { "type": "int" }
+    }
+  },
+  "settingsAppsSearchLabel": "Search installed apps",
+  "@settingsAppsSearchLabel": {
+    "description": "Search field label inside the app picker."
+  },
+  "settingsAppsLoadFailed": "Failed to load installed apps: {error}",
+  "@settingsAppsLoadFailed": {
+    "description": "Picker error when the installed-app list fails to load.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "settingsAppsManualButton": "Enter package ID manually",
+  "@settingsAppsManualButton": {
+    "description": "Picker button opening the manual package-id dialog."
+  },
+  "settingsAppsNotInstalled": "(not installed)",
+  "@settingsAppsNotInstalled": {
+    "description": "Picker subtitle for ids that are not installed."
+  },
+  "settingsAppsDoneButton": "Done",
+  "@settingsAppsDoneButton": {
+    "description": "Picker confirm button."
+  },
+  "settingsAppsNoAppsFound": "No installed apps found - enter a package ID manually below",
+  "@settingsAppsNoAppsFound": {
+    "description": "Picker empty state when no installed apps exist."
+  },
+  "settingsAppsNoMatch": "No apps match \"{query}\"",
+  "@settingsAppsNoMatch": {
+    "description": "Picker empty state when the search filters everything out.",
+    "placeholders": {
+      "query": { "type": "String" }
+    }
+  },
+  "settingsAppsAddPackageTitle": "Add package ID",
+  "@settingsAppsAddPackageTitle": {
+    "description": "Manual package-entry dialog title."
+  },
+  "settingsAppsPackageIdLabel": "Package ID",
+  "@settingsAppsPackageIdLabel": {
+    "description": "Manual package-entry field label."
+  },
+  "settingsAppsPackageIdHint": "com.example.app",
+  "@settingsAppsPackageIdHint": {
+    "description": "Manual package-entry field hint."
+  },
+  "settingsAppsPackageIdError": "Enter a package id like com.example.app",
+  "@settingsAppsPackageIdError": {
+    "description": "Validation error for an invalid package id."
+  },
+
+  "settingsWarpTitle": "WARP",
+  "@settingsWarpTitle": {
+    "description": "Routes tab WARP card section header."
+  },
+  "settingsWarpDescription": "Protect your outbound traffic with Cloudflare WARP.",
+  "@settingsWarpDescription": {
+    "description": "WARP card descriptive text about the re-routed chain."
+  },
+  "settingsWarpEnable": "Enable WARP",
+  "@settingsWarpEnable": {
+    "description": "WARP card switch title: apply the WARP exit at connect time."
+  },
+  "settingsWarpGenerateFirst": "Generate a WARP config first.",
+  "@settingsWarpGenerateFirst": {
+    "description": "WARP switch helper shown while no config was generated yet."
+  },
+  "settingsWarpMode": "WARP mode",
+  "@settingsWarpMode": {
+    "description": "WARP transport dropdown label (WireGuard or MASQUE)."
+  },
+  "settingsWarpTransport": "MASQUE transport",
+  "@settingsWarpTransport": {
+    "description": "MASQUE HTTP transport dropdown label (HTTP/3 or HTTP/2)."
+  },
+  "settingsWarpUpstreamNote": "WireGuard and HTTP/3 need an upstream that forwards UDP; HTTP/2 works over TCP-only proxies.",
+  "@settingsWarpUpstreamNote": {
+    "description": "WARP card note about UDP- vs TCP-capable upstreams."
+  },
+  "settingsWarpEndpoint": "IP address",
+  "@settingsWarpEndpoint": {
+    "description": "WARP endpoint address field label."
+  },
+  "settingsWarpEndpointHelper": "IPv4 or IPv6; empty uses the Cloudflare default endpoint",
+  "@settingsWarpEndpointHelper": {
+    "description": "Helper text under the WARP endpoint field."
+  },
+  "settingsWarpEndpointError": "Enter a numeric IPv4 or IPv6 address, or leave the field empty.",
+  "@settingsWarpEndpointError": {
+    "description": "Validation error for a non-IP WARP endpoint."
+  },
+  "settingsWarpPort": "Port",
+  "@settingsWarpPort": {
+    "description": "WARP endpoint port field label."
+  },
+  "settingsWarpPortHelper": "1-65535; empty uses the automatic port",
+  "@settingsWarpPortHelper": {
+    "description": "Helper text under the WARP endpoint port field."
+  },
+  "settingsWarpPortError": "Port must be between 1 and 65535",
+  "@settingsWarpPortError": {
+    "description": "Validation error for an out-of-range WARP endpoint port."
+  },
+  "settingsWarpSni": "MASQUE SNI (optional)",
+  "@settingsWarpSni": {
+    "description": "MASQUE TLS server_name field label."
+  },
+  "settingsWarpGenerate": "Generate",
+  "@settingsWarpGenerate": {
+    "description": "Button marking the WARP exit configured (first time)."
+  },
+  "settingsWarpRegenerate": "Reset",
+  "@settingsWarpRegenerate": {
+    "description": "Button bumping the WARP generation once configured."
+  },
+  "settingsWarpGenerated": "WARP config is ready. Cloudflare credentials are generated and cached on the next connection through the proxy.",
+  "@settingsWarpGenerated": {
+    "description": "Snackbar shown after generating the WARP config."
+  },
+  "settingsWarpApplyNote": "Applies on the next reconnect.",
+  "@settingsWarpApplyNote": {
+    "description": "WARP card footnote about deferred effects."
+  },
+
+  "settingsDeviceIdentity": "Device identity",
+  "@settingsDeviceIdentity": {
+    "description": "Settings menu entry and device identity page app bar title."
+  },
+  "settingsDeviceHwidSection": "Hardware ID",
+  "@settingsDeviceHwidSection": {
+    "description": "Device identity page section header for the HWID."
+  },
+  "settingsDeviceHwid": "HWID",
+  "@settingsDeviceHwid": {
+    "description": "Hardware ID tile title."
+  },
+  "settingsDeviceHwidSubtitle": "Generated on this device. Only sent when a subscription enables it.",
+  "@settingsDeviceHwidSubtitle": {
+    "description": "HWID tile subtitle explaining when it is transmitted."
+  },
+  "settingsDeviceHwidCopy": "Copy HWID",
+  "@settingsDeviceHwidCopy": {
+    "description": "Tooltip of the HWID copy action."
+  },
+  "settingsDeviceHwidCopied": "HWID copied",
+  "@settingsDeviceHwidCopied": {
+    "description": "Snackbar shown after copying the HWID."
+  },
+  "settingsDeviceHwidReset": "Reset",
+  "@settingsDeviceHwidReset": {
+    "description": "Label of the HWID reset action and its confirm button."
+  },
+  "settingsDeviceHwidResetTitle": "Reset HWID?",
+  "@settingsDeviceHwidResetTitle": {
+    "description": "Title of the HWID reset confirmation dialog."
+  },
+  "settingsDeviceHwidResetBody": "The subscription server will see this device as a new one. Subscriptions that bind to the old HWID may stop working.",
+  "@settingsDeviceHwidResetBody": {
+    "description": "Body of the HWID reset confirmation dialog."
+  },
+  "settingsDeviceHwidResetDone": "HWID reset",
+  "@settingsDeviceHwidResetDone": {
+    "description": "Snackbar shown after the HWID was reset."
+  },
+  "settingsDeviceSection": "Device values",
+  "@settingsDeviceSection": {
+    "description": "Device identity page section header for the model/OS overrides."
+  },
+  "settingsDeviceModel": "Device model",
+  "@settingsDeviceModel": {
+    "description": "Device model override field label."
+  },
+  "settingsDeviceOs": "Device OS",
+  "@settingsDeviceOs": {
+    "description": "Device OS override field label."
+  },
+  "settingsDeviceOsVersion": "OS version",
+  "@settingsDeviceOsVersion": {
+    "description": "OS version override field label."
+  },
+  "settingsDeviceOverrideHint": "Leave empty to report the real value.",
+  "@settingsDeviceOverrideHint": {
+    "description": "Helper text under every device value override field."
+  },
+  "settingsDeviceUserAgentSection": "User-Agent",
+  "@settingsDeviceUserAgentSection": {
+    "description": "Device identity page section header for the User-Agent override."
+  },
+  "settingsDeviceUserAgent": "Subscription User-Agent",
+  "@settingsDeviceUserAgent": {
+    "description": "User-Agent override field label."
+  },
+  "settingsDeviceUserAgentHelper": "Empty uses Ghost/<app version>.",
+  "@settingsDeviceUserAgentHelper": {
+    "description": "Helper text under the User-Agent override field."
+  },
+  "settingsDeviceUserAgentTemplates": "Templates",
+  "@settingsDeviceUserAgentTemplates": {
+    "description": "Header above the User-Agent template chips."
+  },
+  "settingsDeviceUserAgentResolved": "Sends: {value}",
+  "@settingsDeviceUserAgentResolved": {
+    "description": "Line under the User-Agent field showing the value actually sent.",
+    "placeholders": {
+      "value": { "type": "String" }
+    }
+  },
+
+  "profilesMenuPortal": "Web portal",
+  "@profilesMenuPortal": {
+    "description": "Menu item opening the subscription's web portal page."
+  },
+  "profilesMenuSupport": "Support",
+  "@profilesMenuSupport": {
+    "description": "Menu item opening the subscription's support page."
+  },
+  "profilesOpenUrlFailed": "Could not open the link",
+  "@profilesOpenUrlFailed": {
+    "description": "Snackbar when the system rejects a portal/support URL."
+  },
+  "profilesTrafficUsed": "{used} used",
+  "@profilesTrafficUsed": {
+    "description": "Profile tile traffic line without a known total.",
+    "placeholders": {
+      "used": { "type": "String" }
+    }
+  },
+  "profilesTrafficOfTotal": "{used} of {total}",
+  "@profilesTrafficOfTotal": {
+    "description": "Profile tile traffic line with a positive total quota.",
+    "placeholders": {
+      "used": { "type": "String" },
+      "total": { "type": "String" }
+    }
+  },
+  "profilesDaysLeft": "{count, plural, =1{1 day left} other{{count} days left}}",
+  "@profilesDaysLeft": {
+    "description": "Profile tile line with the days remaining until quota expiry.",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "profilesExpiresToday": "Expires today",
+  "@profilesExpiresToday": {
+    "description": "Profile tile line when the quota expires today."
+  },
+  "profilesExpired": "Expired",
+  "@profilesExpired": {
+    "description": "Profile tile line when the quota expiry has passed."
+  },
+  "profileSendHwid": "Send HWID on update",
+  "@profileSendHwid": {
+    "description": "Switch title: attach the device HWID header on subscription updates."
+  },
+  "profileSendHwidSubtitle": "Adds this device's HWID header when the subscription updates. Disable it if the provider does not require it.",
+  "@profileSendHwidSubtitle": {
+    "description": "Switch subtitle for the send-HWID toggle."
+  },
+  "settingsTelegramChannel": "Telegram channel",
+  "@settingsTelegramChannel": {
+    "description": "Settings page footer button opening the app's Telegram channel."
+  },
+  "onboardingTelegramTitle": "Stay in touch",
+  "@onboardingTelegramTitle": {
+    "description": "Title of the one-time Telegram invitation dialog on first launch."
+  },
+  "onboardingTelegramBody": "Join our Telegram channel for updates, tips and help.",
+  "@onboardingTelegramBody": {
+    "description": "Body of the one-time Telegram invitation dialog on first launch."
+  },
+  "onboardingTelegramJoin": "Open Telegram",
+  "@onboardingTelegramJoin": {
+    "description": "Confirmation button of the Telegram invitation dialog."
+  },
+  "commonNotNow": "Not now",
+  "@commonNotNow": {
+    "description": "Generic dismiss button declining a dialog's offer, shared across dialogs."
+  },
+  "dashboardSubscription": "Subscription",
+  "@dashboardSubscription": {
+    "description": "Tag on the Dashboard's active-subscription card header."
+  }
+}

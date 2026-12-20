@@ -1,0 +1,453 @@
+package pw.rustyraven.ghost
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.graphics.Bitmap
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.net.Authenticator
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
+import java.net.URL
+import org.json.JSONObject
+
+/**
+ * Flutter entry activity. Registers the `ghost_proxy/vpn` MethodChannel the
+ * Dart side uses to drive the tun tunnel:
+ *
+ *  - `start(config, debug)` -> [TunVpnService.startVpn] (VPN consent is
+ *    requested first because [VpnService.prepare] must be called from an
+ *    Activity); `debug` toggles libbox's process debug flag.
+ *  - `stop()`        -> [TunVpnService.stopVpn]
+ *  - `getStatus()`   -> [TunVpnService.getStatus]
+ *  - `listInstalledApps()` -> every installed (enabled) application as
+ *    `{packageName, label, isSystem}` maps, non-system first, then by
+ *    lowercased label (the Dart split-tunnel picker's listing source, see
+ *    VpnServiceBridge.listInstalledApps).
+ *
+ * It also registers the `ghost_proxy/logevents` EventChannel streaming
+ * sing-box/libbox output ([LibboxCore.logClient] gRPC subscription); the
+ * static sink lives in [LibboxCore] so worker threads can publish lines,
+ * with the last lines replayed from the ring buffer on listen.
+ *
+ * It also registers the `ghost_proxy/statusevents` EventChannel mirroring
+ * [TunVpnService.status] into Dart: the static sink
+ * ([TunVpnService.statusSink]) lets any thread's status change - engine
+ * death, revoke, service destroy - reach the Dart status listener, and the
+ * current mirror is replayed immediately on listen so a fresh engine can
+ * adopt a tunnel that outlived it (see VpnServiceBridge.statusStream).
+ *
+ * It also registers the `ghost_proxy/systemui` MethodChannel answering
+ * `getAccentColor` with the Material You accent color
+ * (`android.R.color.system_accent1_500`, Android 12+; null below): the ARGB
+ * int seeds the Dart theme's `system` accent palette (see
+ * backend/system_accent.dart). Never errors - failures answer null - so the
+ * Dart side keeps treating null as "no system accent".
+ *
+ * The same `ghost_proxy/systemui` channel additionally answers
+ * `getDeviceInfo` with the real device attributes
+ * (`{model, os, osVersion}`: Build.MODEL, the constant "Android",
+ * Build.VERSION.RELEASE, null on failure) that seed the Dart device
+ * identity's overrides (see backend/device_identity.dart), and `openUrl`
+ * (http/https URL string) which fires ACTION_VIEW in the system browser
+ * and answers true/false - never an error - so the Dart URL opener can
+ * treat false as "did not open" (see backend/url_opener.dart).
+ */
+class MainActivity : FlutterActivity() {
+    companion object {
+        const val CHANNEL = "ghost_proxy/vpn"
+
+        /** EventChannel streaming libbox/sing-box log lines into Dart. */
+        const val LOG_EVENTS_CHANNEL = "ghost_proxy/logevents"
+
+        /** EventChannel streaming the [TunVpnService.status] mirror into Dart. */
+        const val STATUS_EVENTS_CHANNEL = "ghost_proxy/statusevents"
+
+        /** MethodChannel answering the Material You accent color. */
+        const val SYSTEM_UI_CHANNEL = "ghost_proxy/systemui"
+        const val SHARING_CHANNEL = "ghost_proxy/sharing"
+        const val REQUEST_VPN_PERMISSION = 1001
+    }
+
+    /** Config queued while the system VPN consent dialog is on screen. */
+    private var pendingConfig: String? = null
+
+    /** Debug flag queued together with [pendingConfig]. */
+    private var pendingDebugLog: Boolean = false
+
+    /** Result object queued with [pendingConfig]; delivered after consent. */
+    private var pendingStartResult: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(
+            messenger,
+            CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> handleStart(
+                    call.argument<String>("config"),
+                    call.argument<Boolean>("debug") ?: false,
+                    result,
+                )
+                "stop" -> TunVpnService.stopVpn(applicationContext, result)
+                "getStatus" -> result.success(TunVpnService.getStatus())
+                "listInstalledApps" -> listInstalledApps(result)
+                else -> result.notImplemented()
+            }
+        }
+        // Log surface: every line published by [LibboxCore] (live during the
+        // tunnel's life, or replayed from its ring) flows to the Dart side
+        // as a plain string event; null stays unused.
+        EventChannel(
+            messenger,
+            LOG_EVENTS_CHANNEL,
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                if (events != null) {
+                    LibboxCore.attachLogSink(events)
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                LibboxCore.detachLogSink()
+            }
+        })
+        // Status surface: the [TunVpnService.status] mirror pushes every
+        // status change to Dart as a plain string event (a tunnel dying on
+        // its own - revoke, system kill, libbox stop - must still reach the
+        // UI); the current mirror is replayed immediately on listen, so a
+        // fresh engine adopting a surviving tunnel sees 'connected' at once.
+        // The sink lives on the companion so start/stop worker threads
+        // mirror into it too; it is touched only on the main thread here.
+        EventChannel(
+            messenger,
+            STATUS_EVENTS_CHANNEL,
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                if (events != null) {
+                    TunVpnService.statusSink = events
+                    events.success(TunVpnService.getStatus())
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                TunVpnService.statusSink = null
+            }
+        })
+        // System accent surface: answers Dart's `getAccentColor` with the
+        // Material You accent (`system_accent1_500`) as an ARGB int on
+        // Android 12+, null below. Never answers an error: the Dart side
+        // treats null as "no system accent" and falls back to the brand
+        // violet.
+        // The same channel answers `getDeviceInfo` (real device attributes
+        // for the Dart device identity) and `openUrl` (system-browser
+        // hand-off for the Dart URL opener); both follow the same
+        // never-error contract: failures answer null/false.
+        MethodChannel(
+            messenger,
+            SYSTEM_UI_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAccentColor" -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            result.success(resources.getColor(android.R.color.system_accent1_500, theme))
+                        } else {
+                            result.success(null)
+                        }
+                    } catch (error: Throwable) {
+                        result.success(null)
+                    }
+                }
+                "getDeviceInfo" -> {
+                    try {
+                        result.success(
+                            mapOf(
+                                "model" to Build.MODEL,
+                                "os" to "Android",
+                                "osVersion" to Build.VERSION.RELEASE,
+                            ),
+                        )
+                    } catch (error: Throwable) {
+                        result.success(null)
+                    }
+                }
+                "openUrl" -> handleOpenUrl(call.argument<String>("url"), result)
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(messenger, SHARING_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "scanQr" -> scanQr(result)
+                "shareText" -> shareText(call.argument<String>("text"), result)
+                "qrPng" -> qrPng(
+                    call.argument<String>("text"),
+                    call.argument<Int>("size") ?: 768,
+                    result,
+                )
+                "probeConnection" -> probeConnection(
+                    call.argument<String>("type"),
+                    call.argument<String>("host"),
+                    call.argument<Int>("port"),
+                    call.argument<String>("username") ?: "",
+                    call.argument<String>("password") ?: "",
+                    result,
+                )
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** Opens Google Code Scanner, restricted to QR codes. No CAMERA runtime
+     * permission is needed because Play services owns the camera surface. */
+    private fun scanQr(result: MethodChannel.Result) {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { barcode -> result.success(barcode.rawValue) }
+            .addOnCanceledListener { result.success(null) }
+            .addOnFailureListener { result.success(null) }
+    }
+
+    /** Opens Android's chooser for a plain-text profile/subscription link. */
+    private fun shareText(text: String?, result: MethodChannel.Result) {
+        if (text.isNullOrBlank()) {
+            result.success(false)
+            return
+        }
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(send, null))
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
+        }
+    }
+
+    /** Encodes [text] as a high-contrast PNG. Generation stays local and is
+     * bounded because QRCodeWriter rejects payloads beyond QR capacity. */
+    private fun qrPng(text: String?, requestedSize: Int, result: MethodChannel.Result) {
+        if (text.isNullOrBlank()) {
+            result.success(null)
+            return
+        }
+        try {
+            val size = requestedSize.coerceIn(256, 1536)
+            val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+            val pixels = IntArray(size * size)
+            for (y in 0 until size) {
+                for (x in 0 until size) {
+                    pixels[y * size + x] = if (matrix[x, y]) 0xff000000.toInt() else 0xffffffff.toInt()
+                }
+            }
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            bitmap.recycle()
+            result.success(stream.toByteArray())
+        } catch (_: Throwable) {
+            result.success(null)
+        }
+    }
+
+    /** Queries ipinfo through an EXPLICIT local HTTP/mixed or SOCKS proxy.
+     * Ghost excludes its own process from the VPN, so a normal app request
+     * would bypass the tunnel; java.net.Proxy makes this request enter the
+     * sing-box local inbound first and therefore leave through the tunnel. */
+    private fun probeConnection(
+        type: String?,
+        host: String?,
+        port: Int?,
+        username: String,
+        password: String,
+        result: MethodChannel.Result,
+    ) {
+        if (host.isNullOrBlank() || port == null || port !in 1..65535) {
+            result.error("invalid_proxy", "A valid local proxy is required", null)
+            return
+        }
+        Thread {
+            try {
+                if (username.isNotEmpty()) {
+                    Authenticator.setDefault(object : Authenticator() {
+                        override fun getPasswordAuthentication(): PasswordAuthentication? {
+                            return if (requestorType == RequestorType.PROXY) {
+                                PasswordAuthentication(username, password.toCharArray())
+                            } else {
+                                null
+                            }
+                        }
+                    })
+                }
+                val proxyType = if (type == "socks") Proxy.Type.SOCKS else Proxy.Type.HTTP
+                val proxy = Proxy(proxyType, InetSocketAddress(host, port))
+                val connection = URL("https://ipinfo.io/json")
+                    .openConnection(proxy) as HttpURLConnection
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 10_000
+                connection.setRequestProperty("User-Agent", "curl")
+                connection.setRequestProperty("Accept", "application/json")
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    throw IllegalStateException("HTTP $status")
+                }
+                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val answer = mapOf(
+                    "ip" to json.optString("ip"),
+                    "country" to json.optString("country"),
+                )
+                connection.disconnect()
+                runOnUiThread { result.success(answer) }
+            } catch (error: Throwable) {
+                val message = error.message ?: error.toString()
+                runOnUiThread { result.error("probe_failed", message, null) }
+            } finally {
+                if (username.isNotEmpty()) {
+                    // Android exposes setDefault but (unlike the desktop JDK
+                    // API surface) not getDefault, so there is no previous
+                    // instance to restore. The probe is the app's only user
+                    // of java.net.Authenticator and its UI prevents parallel
+                    // probes; clear it immediately after this request.
+                    Authenticator.setDefault(null)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Answers Dart's `openUrl` with [url]: validates the URL is http/https
+     * with a non-empty host (anything else - other schemes, relative refs,
+     * unparseable junk - is refused with false so no non-http scheme can
+     * ever reach the system browser), then fires ACTION_VIEW with
+     * FLAG_ACTIVITY_NEW_TASK (the call may arrive while no regular
+     * activity task is on top). Never answers an error: any failure -
+     * invalid URL, no handler for the URL, ActivityNotFoundException -
+     * answers false, which the Dart side models as "did not open".
+     */
+    private fun handleOpenUrl(url: String?, result: MethodChannel.Result) {
+        if (url == null) {
+            result.success(false)
+            return
+        }
+        try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme == "http" || scheme == "https") && uri.host?.isNotEmpty() == true) {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                result.success(true)
+            } else {
+                result.success(false)
+            }
+        } catch (error: Throwable) {
+            result.success(false)
+        }
+    }
+
+    private fun handleStart(config: String?, debugLog: Boolean, result: MethodChannel.Result) {
+        if (config == null) {
+            result.error("invalid_args", "start requires a 'config' string argument", null)
+            return
+        }
+        val consent = VpnService.prepare(this)
+        if (consent != null) {
+            // Consent not granted yet: queue the request and open the dialog.
+            pendingConfig = config
+            pendingDebugLog = debugLog
+            pendingStartResult = result
+            startActivityForResult(consent, REQUEST_VPN_PERMISSION)
+            return
+        }
+        TunVpnService.startVpn(applicationContext, config, debugLog, result)
+    }
+
+    /**
+     * Answers Dart's `listInstalledApps` with every installed (ENABLED)
+     * application as `{packageName, label, isSystem}` maps, sorted
+     * non-system first then by lowercased label - the split-tunnel picker's
+     * listing source (Android package visibility is granted through the
+     * manifest's QUERY_ALL_PACKAGES permission).
+     *
+     * `getInstalledApplications` is a package scan that can take hundreds
+     * of milliseconds: run off the main thread (same plain-[Thread] style
+     * as TunVpnService's tunnel start) and deliver the result/error back on
+     * it, because MethodChannel results may only leave the platform main
+     * thread.
+     */
+    private fun listInstalledApps(result: MethodChannel.Result) {
+        Thread {
+            try {
+                val applications = if (Build.VERSION.SDK_INT >= 33) {
+                    // API 33+: typed flags object; 0 means "no extra flags".
+                    packageManager.getInstalledApplications(
+                        PackageManager.ApplicationInfoFlags.of(0L),
+                    )
+                } else {
+                    packageManager.getInstalledApplications(0)
+                }
+                val apps = applications
+                    .filter { it.enabled }
+                    .map { appInfo ->
+                        hashMapOf(
+                            "packageName" to appInfo.packageName,
+                            "label" to appInfo.loadLabel(packageManager).toString(),
+                            "isSystem" to (appInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0),
+                        )
+                    }
+                    .sortedWith(
+                        compareBy(
+                            { app -> app["isSystem"] as Boolean },
+                            { app -> (app["label"] as String).lowercase() },
+                        ),
+                    )
+                runOnUiThread { result.success(ArrayList(apps)) }
+            } catch (error: Throwable) {
+                val message = error.message ?: error.toString()
+                runOnUiThread { result.error("apps_failed", message, null) }
+            }
+        }.start()
+    }
+
+    @Deprecated("Deprecated in the platform; kept for the VPN consent flow")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_VPN_PERMISSION) {
+            return
+        }
+        val config = pendingConfig
+        val debugLog = pendingDebugLog
+        val result = pendingStartResult
+        pendingConfig = null
+        pendingDebugLog = false
+        pendingStartResult = null
+        if (resultCode == Activity.RESULT_OK && config != null && result != null) {
+            TunVpnService.startVpn(applicationContext, config, debugLog, result)
+        } else if (result != null) {
+            result.error("vpn_denied", "VPN permission was not granted", null)
+        }
+    }
+}
