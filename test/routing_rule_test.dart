@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for RoutingRule: the persisted user routing rule value type
 // (Exclave-style). Covers toJson/fromJson normalization (unknown action,
 // network/protocol whitelists, string list cleanup, non-map garbage ->

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;

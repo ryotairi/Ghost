@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for `ensureTunInbound`: the Android start path must hand the
 // VPN bridge a config that CONTAINS a tun inbound, because libbox only
 // requests the platform tun interface (openTun) when the service config

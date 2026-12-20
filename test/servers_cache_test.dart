@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for the memoized server-parse cache in
 // lib/backend/server_selection.dart (`serversFromConfigCached`).
 //

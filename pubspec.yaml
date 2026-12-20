@@ -103,7 +103,7 @@ flutter:
   # see https://flutter.dev/to/font-from-package
 
 # App icon generation. Run with: dart run flutter_launcher_icons
-# Source of truth: assets/icon/icon.svg (legacy/iOS/macOS/Windows/web icon)
+# Source of truth: assets/icon/icon.svg (legacy/iOS/macOS/Windows icon)
 # and assets/icon/icon_foreground.svg (Android adaptive foreground: the
 # glyph alone on a transparent canvas, already scaled for the adaptive
 # safe zone). Rasterize both before generating:
@@ -133,9 +133,3 @@ flutter_launcher_icons:
     generate: true
     image_path: "assets/icon/icon.png"
     icon_size: 256
-
-  web:
-    generate: true
-    image_path: "assets/icon/icon.png"
-    background_color: "#000000"
-    theme_color: "#000000"

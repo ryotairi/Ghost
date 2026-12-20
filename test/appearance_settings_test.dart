@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Widget tests for the appearance card in the Settings General page: the
 // accent picker renders one circle swatch per AccentColor palette with
 // System selected by default, tapping a swatch switches and persists the

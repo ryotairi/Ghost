@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Widget tests for the device identity page (lib/pages/
 // settings_device_identity_page.dart).
 //

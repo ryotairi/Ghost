@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for ensureUserRouteRules: the Exclave-style user routing
 // rules prepended to the effective sing-box config's `route.rules` at
 // connect time on BOTH platforms (Android via ensureAndroidVpnConfig,

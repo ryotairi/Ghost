@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for SubscriptionInfo (lib/backend/subscription_info.dart).
 //
 // Coverage: `subscription-userinfo` / `profile-web-page-url` / `support-url` /

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # Build the sing-box desktop binary (with all extended feature tags) from the
 # sing-box-extended sibling repo and place it into this Flutter app's
 # assets/singbox directory as sing-box-<os>-<arch>.

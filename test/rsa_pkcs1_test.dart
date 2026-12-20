@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Tests for the dependency-free RSA PKCS#1 v1.5 decoder against all bundled
 // Happ and v2RayTun PEM keys: parsing, single- and multi-block round-trips,
 // wrong-key detection, and malformed-PEM rejection.

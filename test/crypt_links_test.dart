@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // End-to-end tests for crypt-link resolution: key inventory, the four Happ
 // RSA variants, the v2RayTun key trial, the crypt5 ChaCha20-Poly1305 scheme
 // (legacy + salted layouts), wrapper unwrapping, User-Agent handling, and the

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for mergeClashApiIntoConfig: verifies the GUI-required
 // `experimental.clash_api` section is injected into sing-box configs written
 // from profile rawConfig, and that existing/invalid configs are untouched.

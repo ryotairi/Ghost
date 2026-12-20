@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Unit tests for the user-configurable DNS servers: DnsServer and
 // AppSettings.dnsServers/dnsStrategy persistence (defaults, round-trip,
 // unknown-type normalization), buildDnsSection's per-type server shapes,

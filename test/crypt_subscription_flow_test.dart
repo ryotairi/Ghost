@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Integration tests for the crypt-link subscription flow: the
 // [fetchSubscriptionInput] entry point (lib/backend/
 // subscription_fetcher.dart) wired into the Profiles page

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # Build the libbox Android AAR from the sing-box-extended sibling repo and
 # copy it into this Flutter app's android/app/libs directory.
 #

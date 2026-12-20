@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // RFC 8439 conformance tests for the dependency-free ChaCha20-Poly1305
 // implementation: block function (2.3.2), Poly1305 (2.5.2), AEAD (2.8.2),
 // plus round-trips and tampering checks.

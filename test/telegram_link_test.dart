@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Widget tests for the Telegram links: the settings page's centered footer
 // hands the exact channel URL (ghostTelegramUrl) to the injected UrlOpener
 // without touching the six menu entries above it, and the one-time

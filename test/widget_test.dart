@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // The app smoke test builds [GhostApp] inside the providers `main()` sets up
 // and verifies the shell renders exactly the two retained destinations
 // (Dashboard + Settings). ProfilesPage and GroupsPage live as pushed routes

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Widget tests for the settings menu and its subpages: the menu lists six
 // entries and pushes each as a full-screen page, the split-tunneling mode +
 // package list persist through SettingsController (mode toggle; manual
