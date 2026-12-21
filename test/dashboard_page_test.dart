@@ -715,6 +715,67 @@ void main() {
     expect(find.text('203.0.113.7 · DE'), findsOneWidget);
   });
 
+  testWidgets('connection check with an IP-only probe shows just the IP', (
+    WidgetTester tester,
+  ) async {
+    await seedBoth();
+    final _FakeClashApiClient fakeClient = _FakeClashApiClient();
+    connection = _FakeConnectionController(
+      profiles: profiles,
+      settings: settings,
+      logs: logs,
+      fakeClient: fakeClient,
+    );
+    await profiles.setActiveProfile('sub-1');
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: <SingleChildWidget>[
+          ChangeNotifierProvider<ProfilesController>.value(value: profiles),
+          ChangeNotifierProvider<SettingsController>.value(value: settings),
+          ChangeNotifierProvider<LogsController>.value(value: logs),
+          ChangeNotifierProvider<ConnectionController>.value(value: connection),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: DashboardPage(
+            connectionProbe: (LocalInbound inbound) async {
+              expect(inbound.type, 'http');
+              // An IP-only provider case: no country is available at all.
+              return const ConnectionProbeResult(
+                ip: '198.51.100.8',
+                country: '',
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check connection'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('connection-probe-button')),
+    );
+    await tester.pumpAndSettle();
+
+    // The button's label is EXACTLY the IP: the localized `ip - country`
+    // template is bypassed for an IP-only provider, so no separator (with
+    // or without a trailing space) and no country part are appended.
+    expect(find.text('198.51.100.8'), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const ValueKey<String>('connection-probe-button')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      '198.51.100.8',
+    );
+  });
+
   testWidgets('connection check is hidden without an enabled local proxy', (
     WidgetTester tester,
   ) async {
@@ -773,6 +834,56 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       // sub-1 became inactive: its rows lost the ping controls entirely.
       expect(find.byIcon(Icons.network_check), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'the per-subscription sync button opens the shared update dialog; cancel does nothing',
+    (WidgetTester tester) async {
+      await seedBoth();
+      await pumpDashboard(tester);
+
+      // The subscription group header carries the keyed sync button; the
+      // ordinary Ungrouped header does not.
+      final Finder syncButton = find.byKey(
+        const ValueKey<String>('subscription-update-sub-1'),
+      );
+      expect(syncButton, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('subscription-update-plain-1')),
+        findsNothing,
+      );
+      expect(find.byTooltip('Update subscription'), findsOneWidget);
+
+      // Tapping it does NOT expand the header (the IconButton owns the
+      // tap): no server row leaks out - instead the shared
+      // direct/whitelist choice dialog for ONE subscription opens.
+      await ensureHittable(tester, syncButton);
+      await tester.tap(syncButton);
+      await tester.pumpAndSettle();
+      expect(find.text('How to update?'), findsOneWidget);
+      expect(find.text('Direct'), findsOneWidget);
+      expect(find.textContaining('Whitelist mode'), findsOneWidget);
+      expect(find.text('subs-alpha'), findsNothing);
+
+      // Cancel: the dialog closes without fetching or updating anything.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('How to update?'), findsNothing);
+
+      // The profile keeps its old config and (unchanged) updatedAt; the
+      // header stays collapsed and the group was never expanded.
+      final Profile unchanged = ProfileStore(preferences: preferences)
+          .getProfile('sub-1')!;
+      expect(unchanged.updatedAt, DateTime(2026, 1, 1));
+      expect(find.textContaining('Updating'), findsNothing);
+      final Finder ungroupedCard = find.byKey(
+        const ValueKey<String>('server-selection-ungrouped'),
+      );
+      await tester.tap(ungroupedCard);
+      await tester.pumpAndSettle();
+      expect(find.text('plain-solo'), findsOneWidget);
+      expect(find.text('subs-alpha'), findsNothing);
     },
   );
 }

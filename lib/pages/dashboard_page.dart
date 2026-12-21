@@ -99,6 +99,21 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  /// Label of the connection-check button: the localized call to action
+  /// before the first probe, then the observed public egress. When the
+  /// winning probe provider supplies a country, the localized
+  /// `ip - country` pair renders; an IP-only provider (empty country)
+  /// renders the bare IP with no separator and no country part.
+  String _connectionProbeLabel(ConnectionProbeResult? result) {
+    if (result == null) {
+      return context.l10n.dashboardCheckConnection;
+    }
+    if (result.country.isEmpty) {
+      return result.ip;
+    }
+    return context.l10n.dashboardConnectionResult(result.ip, result.country);
+  }
+
   /// Profile id the cached delay results were measured under: part one of
   /// the cache key watched in [build].
   String? _lastProfileId;
@@ -311,6 +326,13 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  /// The per-subscription sync button's handler (every subscription group
+  /// header): opens the shared direct/whitelist choice flow for the
+  /// tapped subscription profile ([updateSubscription]).
+  Future<void> _updateSubscriptionProfile(Profile profile) {
+    return updateSubscription(context, profile);
+  }
+
   void _toggleStats() {
     setState(() {
       _showStats = !_showStats;
@@ -424,13 +446,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                     size: 18,
                                   ),
                                   label: Text(
-                                    _connectionProbeResult == null
-                                        ? context.l10n.dashboardCheckConnection
-                                        : context.l10n
-                                              .dashboardConnectionResult(
-                                                _connectionProbeResult!.ip,
-                                                _connectionProbeResult!.country,
-                                              ),
+                                    _connectionProbeLabel(
+                                      _connectionProbeResult,
+                                    ),
                                   ),
                                 ),
                         ),
@@ -500,6 +518,10 @@ class _DashboardPageState extends State<DashboardPage> {
                   onSubscriptionDelayTest: controller.client == null
                       ? null
                       : _testSubscriptionDelays,
+                  // The per-subscription sync button: every subscription
+                  // group header opens the shared direct/whitelist update
+                  // choice flow.
+                  onSubscriptionUpdate: _updateSubscriptionProfile,
                 ),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 32)),

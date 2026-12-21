@@ -152,6 +152,7 @@ void main() {
   Future<void> pumpBareView(
     WidgetTester tester, {
     ServerSelectionCallback? onServerSelected,
+    SubscriptionUpdateCallback? onSubscriptionUpdate,
   }) async {
     final SettingsController settings = SettingsController(
       store: AppSettingsStore(preferences: preferences),
@@ -166,7 +167,10 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
-            body: ServerSelectionView(onServerSelected: onServerSelected),
+            body: ServerSelectionView(
+              onServerSelected: onServerSelected,
+              onSubscriptionUpdate: onSubscriptionUpdate,
+            ),
           ),
         ),
       ),
@@ -631,6 +635,62 @@ void main() {
       expect(find.text('plain-second'), findsOneWidget);
       expect(find.byType(CustomScrollView), findsOneWidget);
       expect(find.byType(ListView), findsNothing);
+    },
+  );
+
+  testWidgets('no callback keeps every header free of update buttons', (
+    WidgetTester tester,
+  ) async {
+    await seedBoth();
+    await pumpBareView(tester);
+
+    // Standalone (GroupsPage-style) usage: no Icons.sync anywhere - not
+    // on the subscription header, not on the Ungrouped header.
+    expect(find.byIcon(Icons.sync), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('subscription-update-sub-1')),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+    'a supplied update callback shows the sync button on subscription headers only and fires with the profile',
+    (WidgetTester tester) async {
+      await seedBoth();
+      final List<Profile> updated = <Profile>[];
+      await pumpBareView(
+        tester,
+        onSubscriptionUpdate: (Profile profile) async {
+          updated.add(profile);
+        },
+      );
+
+      // Exactly one sync button (subscription header); keyed per profile
+      // id; it carries the localized "Update subscription" tooltip.
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      final Finder syncButton = find.byKey(
+        const ValueKey<String>('subscription-update-sub-1'),
+      );
+      expect(syncButton, findsOneWidget);
+      expect(find.byTooltip('Update subscription'), findsOneWidget);
+
+      // Tapping the sync button does NOT expand the subscription card...
+      await tester.tap(syncButton);
+      await tester.pumpAndSettle();
+      expect(find.text('subs-alpha'), findsNothing);
+      expect(find.text('subs-beta'), findsNothing);
+
+      // ... it fires the callback with the tapped header's profile.
+      expect(updated, hasLength(1));
+      expect(updated.single.id, 'sub-1');
+
+      // Expansion still works through the rest of the header.
+      await tester.tap(find.text('NetSub'));
+      await tester.pumpAndSettle();
+      expect(find.text('subs-alpha'), findsOneWidget);
+      expect(find.text('subs-beta'), findsOneWidget);
+      // The expansion fired nothing extra.
+      expect(updated, hasLength(1));
     },
   );
 }

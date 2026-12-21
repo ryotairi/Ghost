@@ -385,6 +385,35 @@
     "description": "Snackbar when no profile has a remote URL to refresh."
   },
 
+  "subscriptionUpdateModeDialogTitle": "How to update?",
+  "@subscriptionUpdateModeDialogTitle": {
+    "description": "Title of the per-subscription update choice dialog (direct vs whitelist mode)."
+  },
+  "subscriptionUpdateModeDirect": "Direct",
+  "@subscriptionUpdateModeDirect": {
+    "description": "Choice dialog option: the normal direct subscription fetch."
+  },
+  "subscriptionUpdateModeWhitelist": "\ud83c\uddf7\ud83c\uddfa Whitelist mode",
+  "@subscriptionUpdateModeWhitelist": {
+    "description": "Choice dialog option: fetch through the encrypted Ghost subscription server behind the Yandex Translate wrapper (for white-list censored networks). Carries the Russian flag."
+  },
+  "subscriptionUpdateWhitelistHelpTooltip": "What is whitelist mode?",
+  "@subscriptionUpdateWhitelistHelpTooltip": {
+    "description": "Tooltip of the help IconButton beside the whitelist option in the update choice dialog."
+  },
+  "subscriptionUpdateWhitelistHelpTitle": "Whitelist mode",
+  "@subscriptionUpdateWhitelistHelpTitle": {
+    "description": "Title of the short explanation dialog behind the whitelist option's help button."
+  },
+  "subscriptionUpdateWhitelistHelpText": "For Russia. Traffic goes through Yandex Translate; the subscription link, your device data and subscription servers are encrypted and hidden from Yandex.",
+  "@subscriptionUpdateWhitelistHelpText": {
+    "description": "Short explanation text of the whitelist-mode help dialog."
+  },
+  "subscriptionUpdateWhitelistHelpClose": "Got it",
+  "@subscriptionUpdateWhitelistHelpClose": {
+    "description": "Close action of the whitelist-mode help dialog."
+  },
+
   "groupsTestAllTooltip": "Test all delays",
   "@groupsTestAllTooltip": {
     "description": "Tooltip of the groups page test-all action."

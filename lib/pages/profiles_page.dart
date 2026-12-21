@@ -17,6 +17,7 @@ import '../backend/subscription_fetcher.dart';
 import '../backend/subscription_info.dart';
 import '../backend/subscription_parser.dart';
 import '../backend/url_opener.dart';
+import '../backend/whitelist_subscription_fetcher.dart';
 import '../controllers/profiles_controller.dart';
 import '../theme.dart';
 import '../utils/format.dart';
@@ -24,6 +25,17 @@ import '../utils/l10n.dart';
 
 /// Source a new profile config can come from.
 enum _AddMode { remote, paste }
+
+/// How an INDIVIDUAL subscription update fetches its content.
+///
+///  - [SubscriptionUpdateMode.direct]: the normal direct fetch
+///    ([fetchSubscriptionInput], unchanged behavior);
+///  - [SubscriptionUpdateMode.whitelist]: the request is sealed and sent
+///    directly through the Yandex Translate wrapper around the Ghost
+///    subscription server so link, device data and subscription servers
+///    stay hidden from the network provider (for "white-list" censored
+///    networks), see [fetchWhitelistSubscriptionInput].
+enum SubscriptionUpdateMode { direct, whitelist }
 
 /// Profiles management: list, add via remote URL or pasted JSON, full-screen
 /// JSON editor, delete, and set active. Also pushed as a route from the
@@ -250,47 +262,10 @@ class _ProfileTile extends StatelessWidget {
     }
   }
 
-  Future<void> _updateFromRemote(BuildContext context) async {
-    // Captured before the async fetch below so no context lookup happens
-    // across an async gap.
-    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    final ProfilesController controller = context.read<ProfilesController>();
-    final AppLocalizations l10n = context.l10n;
-    // Identity headers (UA + optional X-HWID) are resolved ONCE here,
-    // before the async fetch below starts.
-    final Map<String, String> headers = headersFor(context, profile.sendHwid);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(l10n.profilesUpdating(profile.name))),
-      );
-    try {
-      final Profile updated = await _fetchUpdatedProfile(
-        profile,
-        l10n,
-        headers: headers,
-      );
-      // The user may have deleted the profile while the fetch was running.
-      if (!controller.profiles.any((Profile p) => p.id == profile.id)) {
-        return;
-      }
-      await controller.updateProfile(updated);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(l10n.profilesUpdateOk(profile.name))),
-        );
-    } catch (e) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.profilesUpdateFailed(describeSubscriptionError(e, l10n)),
-            ),
-          ),
-        );
-    }
+  Future<void> _updateFromRemote(BuildContext context) {
+    // The shared entry point asks direct/whitelist first (or cancels) and
+    // then runs the existing update pipeline.
+    return updateSubscription(context, profile);
   }
 
   /// The single source of menu entries shared by the trailing popup menu
@@ -952,6 +927,144 @@ Map<String, String> headersFor(BuildContext context, bool sendHwid) {
   );
 }
 
+/// Shared entry point for updating ONE subscription, used by BOTH the
+/// profile tile's Update menu entry and the Dashboard's per-subscription
+/// sync button. FIRST asks how to update - direct or whitelist mode with
+/// a Russian flag ([SubscriptionUpdateMode]); cancel/dismiss does no fetch
+/// and no mutation. After a choice the existing update pipeline runs
+/// (snackbars, identity headers, [_fetchUpdatedProfile], deleted-profile
+/// guard, [ProfilesController.updateProfile]); "update all" intentionally
+/// keeps calling the direct pipeline WITHOUT this dialog.
+Future<void> updateSubscription(BuildContext context, Profile profile) async {
+  final SubscriptionUpdateMode? mode = await showDialog<SubscriptionUpdateMode>(
+    context: context,
+    builder: (BuildContext dialogContext) =>
+        const _SubscriptionUpdateModeDialog(),
+  );
+  if (mode == null || !context.mounted) {
+    return;
+  }
+  await _runSubscriptionUpdate(context, profile, mode);
+}
+
+/// The per-subscription update pipeline shared by every individual-update
+/// path (direct or whitelist): "updating" snackbar, one guarded fetch +
+/// persist, "updated" snackbar, or the failure snackbar with the same
+/// error text the add dialog / direct flow use.
+Future<void> _runSubscriptionUpdate(
+  BuildContext context,
+  Profile profile,
+  SubscriptionUpdateMode mode,
+) async {
+  // Captured before the async fetch below so no context lookup happens
+  // across an async gap.
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  final ProfilesController controller = context.read<ProfilesController>();
+  final AppLocalizations l10n = context.l10n;
+  // Identity headers (UA + optional X-HWID) are resolved ONCE here,
+  // before the async fetch below starts.
+  final Map<String, String> headers = headersFor(context, profile.sendHwid);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(l10n.profilesUpdating(profile.name))),
+    );
+  try {
+    final Profile updated = await _fetchUpdatedProfile(
+      profile,
+      l10n,
+      headers: headers,
+      mode: mode,
+    );
+    // The user may have deleted the profile while the fetch was running.
+    if (!controller.profiles.any((Profile p) => p.id == profile.id)) {
+      return;
+    }
+    await controller.updateProfile(updated);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(l10n.profilesUpdateOk(profile.name))),
+      );
+  } catch (e) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.profilesUpdateFailed(describeSubscriptionError(e, l10n)),
+          ),
+        ),
+      );
+  }
+}
+
+/// The direct/whitelist choice dialog for ONE subscription update: exactly
+/// two options, no explanatory body. Cancel/dismiss (barrier tap) is a
+/// no-op for the caller. The help IconButton beside the whitelist option
+/// opens a SHORT explanation dialog WITHOUT losing this choice dialog
+/// (both float on the root navigator).
+class _SubscriptionUpdateModeDialog extends StatelessWidget {
+  const _SubscriptionUpdateModeDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.subscriptionUpdateModeDialogTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.subscriptionUpdateModeDirect),
+            onTap: () =>
+                Navigator.of(context).pop(SubscriptionUpdateMode.direct),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.subscriptionUpdateModeWhitelist),
+            trailing: IconButton(
+              key: const ValueKey<String>('subscription-update-whitelist-help'),
+              tooltip: l10n.subscriptionUpdateWhitelistHelpTooltip,
+              icon: const Icon(Icons.help_outline),
+              onPressed: () => _openHelpDialog(context),
+            ),
+            onTap: () =>
+                Navigator.of(context).pop(SubscriptionUpdateMode.whitelist),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.commonCancel),
+        ),
+      ],
+    );
+  }
+}
+
+/// The SECOND short dialog behind the whitelist option's help IconButton:
+/// one title, one short explanation, one close action - nothing more. It
+/// floats above (without closing) the open choice dialog.
+void _openHelpDialog(BuildContext context) {
+  final AppLocalizations l10n = context.l10n;
+  showDialog<void>(
+    context: context,
+    builder: (BuildContext helpContext) => AlertDialog(
+      title: Text(l10n.subscriptionUpdateWhitelistHelpTitle),
+      content: Text(l10n.subscriptionUpdateWhitelistHelpText),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(helpContext).pop(),
+          child: Text(l10n.subscriptionUpdateWhitelistHelpClose),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Maps a subscription fetch error to the user-facing detail text used in
 /// the "could not fetch / update failed" messages: unsupported encrypted
 /// link schemes (incy) get the localized "not supported" text, crypt links
@@ -993,19 +1106,36 @@ String? validateConfig(String text, AppLocalizations l10n) {
 /// subscription headers they are persisted as the profile's
 /// [Profile.subscription]; a response without them resets the stored
 /// metadata to "nothing known" ([SubscriptionInfo.none]).
+///
+/// The individual [mode] selects the transport: [SubscriptionUpdateMode.direct]
+/// (the default, used by "update all" too) calls the existing
+/// [fetchSubscriptionInput]; [SubscriptionUpdateMode.whitelist] seals the
+/// request and sends it directly through the encrypted Ghost subscription
+/// server behind the Yandex Translate wrapper ([fetchWhitelistSubscriptionInput]).
 Future<Profile> _fetchUpdatedProfile(
   Profile profile,
   AppLocalizations l10n, {
   required Map<String, String> headers,
+  SubscriptionUpdateMode mode = SubscriptionUpdateMode.direct,
 }) async {
   // The stored remote value may itself be a Happ/v2RayTun crypt link: the
   // fetcher resolves it locally and presents the decrypted URL with the
   // matching client's User-Agent.
-  final SubscriptionFetchResult result = await fetchSubscriptionInput(
-    profile.remoteUrl!,
-    identityHeaders: headers,
-  );
-  final String payload = stripSubscriptionMetaDirectives(result.body);
+  final Future<SubscriptionFetchResult> result;
+  switch (mode) {
+    case SubscriptionUpdateMode.direct:
+      result = fetchSubscriptionInput(
+        profile.remoteUrl!,
+        identityHeaders: headers,
+      );
+    case SubscriptionUpdateMode.whitelist:
+      result = fetchWhitelistSubscriptionInput(
+        profile.remoteUrl!,
+        identityHeaders: headers,
+      );
+  }
+  final SubscriptionFetchResult fetched = await result;
+  final String payload = stripSubscriptionMetaDirectives(fetched.body);
   final ParseResult parsed = parseSubscriptionContent(payload);
   String rawConfig = payload;
   if (parsed.proxies.isNotEmpty) {
@@ -1019,7 +1149,7 @@ Future<Profile> _fetchUpdatedProfile(
   return profile.copyWith(
     rawConfig: rawConfig,
     updatedAt: DateTime.now(),
-    subscription: result.info.isEmpty ? SubscriptionInfo.none : result.info,
+    subscription: fetched.info.isEmpty ? SubscriptionInfo.none : fetched.info,
   );
 }
 

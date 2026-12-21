@@ -546,10 +546,16 @@ void main() {
 
         await pumpProfilesPage(tester);
 
-        // Open the tile's popup menu and launch the update.
+        // Open the tile's popup menu and launch the update. The shared
+        // per-subscription flow first asks how to update; choose Direct
+        // (the pre-feature behavior) so the fetch starts.
         await tester.tap(find.byType(PopupMenuButton<String>));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Update subscription'));
+        await tester.pumpAndSettle();
+        expect(find.text('How to update?'), findsOneWidget);
+        expect(find.text('Direct'), findsOneWidget);
+        await tester.tap(find.text('Direct'));
 
         // The fetch happens against the real loopback socket outside the
         // fake-async clock: wait until the request arrived.

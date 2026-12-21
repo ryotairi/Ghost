@@ -251,4 +251,67 @@ void main() {
     expect(persisted.name, 'NetSub');
     expect(persisted.remoteUrl, 'https://example.com/sub.json');
   });
+
+  testWidgets(
+    'an individual update first asks direct/whitelist and explains via help',
+    (WidgetTester tester) async {
+      await seedSubscriptionProfile();
+      await pumpProfilesPage(tester);
+
+      // Open the tile's Update menu entry: the shared flow asks HOW to
+      // update before any fetch or mutation.
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Update subscription'));
+      await tester.pumpAndSettle();
+
+      // The choice dialog shows exactly the two options.
+      expect(find.text('How to update?'), findsOneWidget);
+      expect(find.text('Direct'), findsOneWidget);
+      expect(
+        find.text('Whitelist mode'),
+        findsNothing,
+      ); // flag-prefixed otherwise
+      expect(find.textContaining('Whitelist mode'), findsOneWidget);
+
+      // The help IconButton beside the whitelist option opens a SECOND
+      // short dialog without losing the choice dialog underneath.
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('subscription-update-whitelist-help'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Whitelist mode'), findsOneWidget); // help dialog title
+      expect(
+        find.textContaining('Traffic goes through Yandex Translate'),
+        findsOneWidget,
+      );
+      expect(find.text('How to update?'), findsOneWidget); // still underneath
+
+      // "Got it" closes only the help dialog.
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Traffic goes through Yandex Translate'),
+        findsNothing,
+      );
+      expect(find.text('How to update?'), findsOneWidget);
+
+      // Cancel does no fetch and no mutation: no "updating" snackbar, and
+      // the stored profile is unchanged.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('How to update?'), findsNothing);
+      final Profile unchanged = ProfileStore(preferences: preferences)
+          .getProfile('sub-1')!;
+      expect(unchanged.rawConfig, '{"route":{"final":"proxy"}}');
+      expect(unchanged.subscription.total, 1024 * 1024 * 1024 * 1024);
+      expect(find.textContaining('Updating'), findsNothing);
+
+      // Flush the snackbar timer pool so no pending timers remain.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    },
+  );
 }

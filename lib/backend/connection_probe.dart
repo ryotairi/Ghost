@@ -8,10 +8,16 @@ import 'app_settings.dart';
 const MethodChannel _channel = MethodChannel('ghost_proxy/sharing');
 
 /// Public egress identity observed through a configured local proxy inbound.
+///
+/// [country] may be EMPTY: the winning egress provider can be IP-only
+/// (api.ipify.org), in which case no geo data is available and the caller
+/// (Dashboard) must not append a country part.
 class ConnectionProbeResult {
   const ConnectionProbeResult({required this.ip, required this.country});
 
   final String ip;
+
+  /// ISO country code when the winning provider has geo data, '' otherwise.
   final String country;
 }
 
@@ -35,10 +41,12 @@ LocalInbound? connectionProbeInbound(List<LocalInbound> inbounds) {
   return null;
 }
 
-/// Asks Android to query ipinfo through [inbound] explicitly. The native
-/// URLConnection receives a java.net HTTP or SOCKS proxy, so the request can
-/// never fall back to Ghost's own direct/excluded route. The provider sees
-/// exactly `User-Agent: curl`.
+/// Asks Android to query the egress identity through [inbound] explicitly.
+/// The native side walks its provider chain (ipinfo.io, then ip-api.com,
+/// then api.ipify.org) over java.net HTTP or SOCKS proxies, so the request
+/// can never fall back to Ghost's own direct/excluded route. The provider
+/// sees exactly `User-Agent: curl`. An IP-only winning provider answers
+/// with an EMPTY country, which is valid; a missing/blank IP is not.
 Future<ConnectionProbeResult> probeCurrentConnection(
   LocalInbound inbound,
 ) async {
@@ -53,8 +61,8 @@ Future<ConnectionProbeResult> probeCurrentConnection(
   if (answer == null) throw Exception('Connection probe is unavailable');
   final String ip = '${answer['ip'] ?? ''}'.trim();
   final String country = '${answer['country'] ?? ''}'.trim().toUpperCase();
-  if (ip.isEmpty || country.isEmpty) {
-    throw const FormatException('Response has no IP or country');
+  if (ip.isEmpty) {
+    throw const FormatException('Response has no IP');
   }
   return ConnectionProbeResult(ip: ip, country: country);
 }

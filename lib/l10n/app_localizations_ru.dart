@@ -321,6 +321,29 @@ class AppLocalizationsRu extends AppLocalizations {
   String get profilesNoSubscriptions => 'Нет подписок для обновления';
 
   @override
+  String get subscriptionUpdateModeDialogTitle => 'Как обновить?';
+
+  @override
+  String get subscriptionUpdateModeDirect => 'Напрямую';
+
+  @override
+  String get subscriptionUpdateModeWhitelist => '🇷🇺 При белых списках';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpTooltip =>
+      'Что такое режим белых списков?';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpTitle => 'При белых списках';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpText =>
+      'Для России. Трафик идёт через Яндекс Переводчик; ссылка на подписку, данные устройства и серверы подписки зашифрованы и скрыты от Яндекса.';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpClose => 'Понятно';
+
+  @override
   String get groupsTestAllTooltip => 'Проверить все задержки';
 
   @override

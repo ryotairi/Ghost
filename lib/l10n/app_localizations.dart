@@ -626,6 +626,48 @@ abstract class AppLocalizations {
   /// **'No subscriptions to update'**
   String get profilesNoSubscriptions;
 
+  /// Title of the per-subscription update choice dialog (direct vs whitelist mode).
+  ///
+  /// In en, this message translates to:
+  /// **'How to update?'**
+  String get subscriptionUpdateModeDialogTitle;
+
+  /// Choice dialog option: the normal direct subscription fetch.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get subscriptionUpdateModeDirect;
+
+  /// Choice dialog option: fetch through the encrypted Ghost subscription server behind the Yandex Translate wrapper (for white-list censored networks). Carries the Russian flag.
+  ///
+  /// In en, this message translates to:
+  /// **'🇷🇺 Whitelist mode'**
+  String get subscriptionUpdateModeWhitelist;
+
+  /// Tooltip of the help IconButton beside the whitelist option in the update choice dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'What is whitelist mode?'**
+  String get subscriptionUpdateWhitelistHelpTooltip;
+
+  /// Title of the short explanation dialog behind the whitelist option's help button.
+  ///
+  /// In en, this message translates to:
+  /// **'Whitelist mode'**
+  String get subscriptionUpdateWhitelistHelpTitle;
+
+  /// Short explanation text of the whitelist-mode help dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'For Russia. Traffic goes through Yandex Translate; the subscription link, your device data and subscription servers are encrypted and hidden from Yandex.'**
+  String get subscriptionUpdateWhitelistHelpText;
+
+  /// Close action of the whitelist-mode help dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get subscriptionUpdateWhitelistHelpClose;
+
   /// Tooltip of the groups page test-all action.
   ///
   /// In en, this message translates to:

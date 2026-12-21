@@ -276,10 +276,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Queries ipinfo through an EXPLICIT local HTTP/mixed or SOCKS proxy.
+    /** Queries the public egress identity through an EXPLICIT local HTTP or
+     * SOCKS proxy by trying providers sequentially: ipinfo.io (JSON, IP +
+     * country), then ip-api.com (JSON, IP + country code, plain http on its
+     * free endpoint), then api.ipify.org (plain text, IP only, no geo data).
      * Ghost excludes its own process from the VPN, so a normal app request
-     * would bypass the tunnel; java.net.Proxy makes this request enter the
-     * sing-box local inbound first and therefore leave through the tunnel. */
+     * would bypass the tunnel; java.net.Proxy makes every request enter the
+     * sing-box local inbound first and therefore leave through the tunnel.
+     * Proxy authentication applies to every attempt. The first provider
+     * returning a usable answer wins; a transport, HTTP-status, parse,
+     * provider-failure or missing-field problem on one provider falls
+     * through to the next one, and when ALL providers fail the LAST
+     * provider's failure is reported through `probe_failed` (never a
+     * silently partial answer). */
     private fun probeConnection(
         type: String?,
         host: String?,
@@ -307,22 +316,7 @@ class MainActivity : FlutterActivity() {
                 }
                 val proxyType = if (type == "socks") Proxy.Type.SOCKS else Proxy.Type.HTTP
                 val proxy = Proxy(proxyType, InetSocketAddress(host, port))
-                val connection = URL("https://ipinfo.io/json")
-                    .openConnection(proxy) as HttpURLConnection
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 10_000
-                connection.setRequestProperty("User-Agent", "curl")
-                connection.setRequestProperty("Accept", "application/json")
-                val status = connection.responseCode
-                if (status !in 200..299) {
-                    throw IllegalStateException("HTTP $status")
-                }
-                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val answer = mapOf(
-                    "ip" to json.optString("ip"),
-                    "country" to json.optString("country"),
-                )
-                connection.disconnect()
+                val answer = probeProviders(proxy)
                 runOnUiThread { result.success(answer) }
             } catch (error: Throwable) {
                 val message = error.message ?: error.toString()
@@ -338,6 +332,118 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }.start()
+    }
+
+    /** Runs the probe chain in provider order (ipinfo, ip-api, ipify) and
+     * returns the `{ip, country}` answer of the FIRST provider that parses
+     * and validates. Every other outcome on a provider - transport failure,
+     * non-2xx status, unparsable body, provider-reported failure or a
+     * missing required field - advances to the next provider; when the last
+     * one also fails, its LAST failure is rethrown for the caller. Each
+     * provider is attempted exactly once, sequentially. */
+    private fun probeProviders(proxy: Proxy): Map<String, String> {
+        var lastFailure: Throwable = IllegalStateException("No egress provider answered")
+        try {
+            return probeIpinfo(proxy)
+        } catch (error: Throwable) {
+            lastFailure = error
+        }
+        try {
+            return probeIpApi(proxy)
+        } catch (error: Throwable) {
+            lastFailure = error
+        }
+        try {
+            return probeIpify(proxy)
+        } catch (error: Throwable) {
+            lastFailure = error
+        }
+        throw lastFailure
+    }
+
+    /** Shared request/read step for one provider: opens the connection
+     * through the explicit [proxy] with the 10-second connect/read timeouts,
+     * `User-Agent: curl` and the given Accept header, and returns the body
+     * text. A non-2xx status fails (so the caller advances to the next
+     * provider). The connection is ALWAYS disconnected in finally - on
+     * non-2xx, transport failure and success alike - so no connection can
+     * leak between attempts. */
+    private fun fetchThroughProxy(proxy: Proxy, url: String, accept: String): String {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL(url).openConnection(proxy) as HttpURLConnection
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("User-Agent", "curl")
+            connection.setRequestProperty("Accept", accept)
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                throw IllegalStateException("HTTP $status")
+            }
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** ipinfo.io: JSON carrying both `ip` and `country`; the attempt only
+     * succeeds when both fields are present and nonblank. */
+    private fun probeIpinfo(proxy: Proxy): Map<String, String> {
+        val json = JSONObject(
+            fetchThroughProxy(
+                proxy,
+                "https://ipinfo.io/json",
+                "application/json",
+            ),
+        )
+        val ip = json.optString("ip")
+        val country = json.optString("country")
+        if (ip.isBlank() || country.isBlank()) {
+            throw IllegalStateException("ipinfo response has no IP or country")
+        }
+        return mapOf("ip" to ip, "country" to country)
+    }
+
+    /** ip-api.com: JSON whose `status` must be "success"; `query` is the IP
+     * and `countryCode` the country (both required). The plain http scheme
+     * is intentional - the free endpoint does not serve TLS. A
+     * provider-reported failure is surfaced, including its `message` when
+     * the response carries one. */
+    private fun probeIpApi(proxy: Proxy): Map<String, String> {
+        val body = fetchThroughProxy(
+            proxy,
+            "http://ip-api.com/json/?fields=status,message,query,countryCode",
+            "application/json",
+        )
+        val json = JSONObject(body)
+        if (json.optString("status") != "success") {
+            val message = json.optString("message")
+            throw IllegalStateException(
+                if (message.isBlank()) {
+                    "ip-api reported failure"
+                } else {
+                    "ip-api reported failure: $message"
+                },
+            )
+        }
+        val ip = json.optString("query")
+        val country = json.optString("countryCode")
+        if (ip.isBlank() || country.isBlank()) {
+            throw IllegalStateException("ip-api response has no IP or country")
+        }
+        return mapOf("ip" to ip, "country" to country)
+    }
+
+    /** api.ipify.org: the plain-text body IS the trimmed IP (text/plain
+     * accept); the provider offers only the address, so the answer's
+     * country is empty and the Dashboard must not append a country part. */
+    private fun probeIpify(proxy: Proxy): Map<String, String> {
+        val ip = fetchThroughProxy(proxy, "https://api.ipify.org", "text/plain")
+            .trim()
+        if (ip.isEmpty()) {
+            throw IllegalStateException("ipify response has no IP")
+        }
+        return mapOf("ip" to ip, "country" to "")
     }
 
     /**

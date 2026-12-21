@@ -45,6 +45,7 @@ dependencies:
   provider: ^6.1.5
   package_info_plus: ^10.2.2
   file_picker: ^13.6.3
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:

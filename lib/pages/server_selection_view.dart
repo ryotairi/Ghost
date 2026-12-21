@@ -39,6 +39,13 @@ typedef SubscriptionDelayTestCallback = Future<void> Function(
   List<ProfileServer> servers,
 );
 
+/// Updates ONE subscription profile (Dashboard's per-subscription sync
+/// button): fired with the header's owning [Profile]. The Dashboard
+/// embedding supplies the shared direct/whitelist choice flow; with no
+/// callback (standalone usage) subscription headers show no update
+/// button.
+typedef SubscriptionUpdateCallback = Future<void> Function(Profile profile);
+
 /// Small rounded badge showing a delay measurement result.
 class DelayBadge extends StatelessWidget {
   const DelayBadge({super.key, this.result, this.testing = false});
@@ -194,6 +201,7 @@ class ServerSelectionView extends StatelessWidget {
     this.testingDelays = const <String>{},
     this.onServerDelayTest,
     this.onSubscriptionDelayTest,
+    this.onSubscriptionUpdate,
   });
 
   /// Optional async selection handler replacing the default
@@ -216,6 +224,12 @@ class ServerSelectionView extends StatelessWidget {
   final ServerDelayTestCallback? onServerDelayTest;
   final SubscriptionDelayTestCallback? onSubscriptionDelayTest;
 
+  /// Optional per-subscription update handler (see
+  /// [SubscriptionUpdateCallback]); non-null adds an Icons.sync action on
+  /// every subscription group header (active or not); null (the default
+  /// standalone usage) shows no update button anywhere.
+  final SubscriptionUpdateCallback? onSubscriptionUpdate;
+
   @override
   Widget build(BuildContext context) {
     return CustomScrollView(
@@ -226,6 +240,7 @@ class ServerSelectionView extends StatelessWidget {
           testingDelays: testingDelays,
           onServerDelayTest: onServerDelayTest,
           onSubscriptionDelayTest: onSubscriptionDelayTest,
+          onSubscriptionUpdate: onSubscriptionUpdate,
         ),
       ],
     );
@@ -246,6 +261,7 @@ class ServerSelectionSliver extends StatefulWidget {
     this.testingDelays = const <String>{},
     this.onServerDelayTest,
     this.onSubscriptionDelayTest,
+    this.onSubscriptionUpdate,
   });
 
   final bool embedded;
@@ -254,6 +270,7 @@ class ServerSelectionSliver extends StatefulWidget {
   final Set<String> testingDelays;
   final ServerDelayTestCallback? onServerDelayTest;
   final SubscriptionDelayTestCallback? onSubscriptionDelayTest;
+  final SubscriptionUpdateCallback? onSubscriptionUpdate;
 
   @override
   State<ServerSelectionSliver> createState() => _ServerSelectionSliverState();
@@ -314,6 +331,16 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
           active: active,
           expanded: expanded,
           margin: itemMargin,
+          updateKey: ValueKey<String>(
+            'subscription-update-${entry.profile.id}',
+          ),
+          // The per-subscription update button appears on EVERY
+          // subscription header (active or not) when a callback exists;
+          // its IconButton owns its own tap, so the header does not
+          // expand.
+          onUpdate: widget.onSubscriptionUpdate == null
+              ? null
+              : () => widget.onSubscriptionUpdate!(entry.profile),
           testAllKey: ValueKey<String>(
             'subscription-delay-all-${entry.profile.id}',
           ),
@@ -378,6 +405,9 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
           active: activeOrdinary != null,
           expanded: expanded,
           margin: itemMargin,
+          updateKey: null,
+          // Ordinary (non-subscription) profiles get no update button.
+          onUpdate: null,
           testAllKey: null,
           onTestAll: null,
           testingAll: false,
@@ -422,6 +452,8 @@ class _FlatGroupHeader extends StatelessWidget {
     required this.active,
     required this.expanded,
     required this.margin,
+    required this.updateKey,
+    required this.onUpdate,
     required this.testAllKey,
     required this.onTestAll,
     required this.testingAll,
@@ -435,6 +467,16 @@ class _FlatGroupHeader extends StatelessWidget {
   final bool active;
   final bool expanded;
   final EdgeInsets margin;
+
+  /// Key of the per-subscription update [IconButton]
+  /// (`subscription-update-<profileId>`); null on headers without an
+  /// update action (e.g. the Ungrouped card).
+  final Key? updateKey;
+
+  /// The update action of a subscription header; null removes the button
+  /// (the header stays update-less, exactly like before the feature).
+  final VoidCallback? onUpdate;
+
   final Key? testAllKey;
   final VoidCallback? onTestAll;
   final bool testingAll;
@@ -480,6 +522,16 @@ class _FlatGroupHeader extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            // The per-subscription update action (before the test-all and
+            // chevron controls); the IconButton handles its own tap, so
+            // tapping it never expands the header.
+            if (onUpdate != null)
+              IconButton(
+                key: updateKey,
+                tooltip: context.l10n.profilesUpdateSubscription,
+                icon: const Icon(Icons.sync),
+                onPressed: onUpdate,
+              ),
             if (onTestAll != null)
               IconButton(
                 key: testAllKey,

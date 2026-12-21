@@ -321,6 +321,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profilesNoSubscriptions => 'No subscriptions to update';
 
   @override
+  String get subscriptionUpdateModeDialogTitle => 'How to update?';
+
+  @override
+  String get subscriptionUpdateModeDirect => 'Direct';
+
+  @override
+  String get subscriptionUpdateModeWhitelist => '🇷🇺 Whitelist mode';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpTooltip =>
+      'What is whitelist mode?';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpTitle => 'Whitelist mode';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpText =>
+      'For Russia. Traffic goes through Yandex Translate; the subscription link, your device data and subscription servers are encrypted and hidden from Yandex.';
+
+  @override
+  String get subscriptionUpdateWhitelistHelpClose => 'Got it';
+
+  @override
   String get groupsTestAllTooltip => 'Test all delays';
 
   @override
