@@ -105,6 +105,7 @@ class Script {
   const Script({
     this.outerStatus,
     this.body,
+    this.wrapInPre = false,
     this.envelopeStatus,
     this.envelopeHeaders = _responseMetadata,
     this.envelopeBody = _responseBody,
@@ -118,6 +119,12 @@ class Script {
   /// Raw outer body override (e.g. an HTML page); the normal path is the
   /// sealed hex envelope.
   final String? body;
+
+  /// When true (and [body] is null) the mock wraps the sealed hex
+  /// envelope in a Yandex-style HTML page
+  /// `<html>...<pre>\n  HEX \n</pre>...</html>` to exercise the `<pre>`
+  /// extraction path; the default stays the raw hex body.
+  final bool wrapInPre;
 
   /// Upstream status inside the encrypted envelope.
   final int? envelopeStatus;
@@ -207,6 +214,13 @@ class Harness {
         }
         hex = flipped.toString();
       }
+      if (script.wrapInPre) {
+        return http.Response(
+          '<html><body><div>Yandex translated page</div>'
+          '<pre>\n  $hex \n</pre><div>footer</div></body></html>',
+          200,
+        );
+      }
       return http.Response(hex, 200);
     });
   }
@@ -237,6 +251,101 @@ void main() {
 
   setUp(() async {
     await makeHarnessReset(harness);
+  });
+
+  group('extractGhostCiphertext', () {
+    // 160 hex characters = 80 decoded bytes: comfortably past the 60-byte
+    // sealed-box minimum.
+    final String hex = '0123456789abcdef' * 10;
+
+    test('plain hex passes through (trimmed) as-is', () {
+      expect(extractGhostCiphertext('  $hex\n'), hex);
+    });
+
+    test('hex inside a <pre> is extracted from surrounding HTML', () {
+      expect(
+        extractGhostCiphertext(
+          '<html><body><p>Translated title</p>'
+          '<pre>$hex</pre>'
+          '<p>footer</p></body></html>',
+        ),
+        hex,
+      );
+    });
+
+    test('hex wrapped across lines and spaces inside <pre> is stripped', () {
+      expect(
+        extractGhostCiphertext(
+          '<pre>\n  ${hex.substring(0, 80)} \n  ${hex.substring(80)} \n</pre>',
+        ),
+        hex,
+      );
+    });
+
+    test('<PRE class="x"> matches case-insensitively (uppercase hex)', () {
+      expect(
+        extractGhostCiphertext('<PRE class="x">${hex.toUpperCase()}</PRE>'),
+        hex.toUpperCase(),
+      );
+    });
+
+    test('a junk-text <pre> never wins; a later qualifying <pre> does', () {
+      expect(
+        extractGhostCiphertext(
+          '<html><pre>Yandex page furniture, not hex</pre>'
+          '<pre>aabbccdd</pre>' // valid hex, but under 60 bytes
+          '<pre>$hex</pre></html>',
+        ),
+        hex,
+      );
+    });
+
+    test('a plain-hex <pre> at exactly the 60-byte minimum wins', () {
+      final String minimumHex = 'ab' * 60; // 120 chars = 60 bytes
+      expect(extractGhostCiphertext('<pre>\n$minimumHex\n</pre>'), minimumHex);
+    });
+
+    test('an HTML page with no <pre> throws', () {
+      expect(
+        () => extractGhostCiphertext(
+          '<html><body><div>translated page</div>0123abcd</body></html>',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('a <pre> containing non-hex throws', () {
+      expect(
+        () => extractGhostCiphertext(
+          '<html><pre>not the ciphertext at all</pre></html>',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('a <pre> with hex shorter than 60 decoded bytes throws', () {
+      expect(
+        () => extractGhostCiphertext('<html><pre>${'ab' * 59}</pre></html>'),
+        throwsFormatException,
+      );
+    });
+
+    test('multiple short hex-fragment <pre> blocks never win', () {
+      expect(
+        () => extractGhostCiphertext(
+          '<html><pre>aabbccdd</pre><pre>0123</pre>'
+          '<pre>deadbeef</pre></html>',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('a body that is neither plain hex nor <pre>-wrapped throws', () {
+      expect(
+        () => extractGhostCiphertext('rejected for unknown reasons'),
+        throwsFormatException,
+      );
+    });
   });
 
   group('outer Yandex request shape', () {
@@ -376,6 +485,28 @@ void main() {
         expect(result.info.supportUrl, 'https://support.example');
         expect(result.info.isEmpty, isFalse);
         expect(harness.clientResponseKey, hasLength(32));
+      },
+    );
+
+    test(
+      'a Yandex <pre>-wrapped HTML body still round-trips the envelope',
+      () async {
+        // The mock answers with the full translated page whose <pre>
+        // holds the sealed hex envelope: the full pipeline (plain-hex
+        // fast path skipped, regex <pre> extraction, whitespace
+        // stripping, strict validation) must return the envelope with
+        // its metadata.
+        final SubscriptionFetchResult result = await harness.fetch(
+          script: const Script(wrapInPre: true),
+        );
+        expect(result.body, _responseBody);
+        expect(result.info.title, 'Meta Provider');
+        expect(result.info.announce, 'Happ the best!');
+        expect(result.info.upload, 10);
+        expect(result.info.download, 20);
+        expect(result.info.total, 100);
+        expect(result.info.portalUrl, 'https://portal.example');
+        expect(result.info.supportUrl, 'https://support.example');
       },
     );
 

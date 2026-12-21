@@ -92,6 +92,62 @@ class GhostSubscriptionEnvelope {
   }
 }
 
+/// The decoded minimum for a legitimate Ghost `/gh` sealed-box response:
+/// the 32-byte ephemeral X25519 header, 12-byte nonce, ciphertext and tag
+/// put every honest body past 60 decoded bytes (120+ hex characters), so
+/// tiny hex-looking fragments in page furniture can never win.
+const int _minGhostCiphertextDecodedBytes = 60;
+
+/// Whitespace stripper applied to `<pre>` contents before hex validation.
+final RegExp _whitespacePattern = RegExp(r'\s+');
+
+/// Case-insensitive `<pre>...</pre>` element scan: the ONLY "parsing" the
+/// Yandex Translate wrapper gets - a regex, deliberately no HTML parser
+/// dependency.
+final RegExp _preElementPattern = RegExp(
+  r'<pre\b[^>]*>([\s\S]*?)</pre>',
+  caseSensitive: false,
+);
+
+/// Extracts the Ghost `/gh` hex ciphertext from a `/gh`-response body as
+/// it comes back through the Yandex Translate wrapper.
+///
+///  - A body that is already strict hex (even length, [0-9a-fA-F] only,
+///    per [decodeGhostHex]) is returned as-is - the plain-hex fast path.
+///  - Otherwise every `<pre>` element is scanned in document order
+///    (case-insensitive regex, still NO HTML parser dependency): all
+///    whitespace is stripped from its contents and the remainder must
+///    strict-decode as hex AND decode to at least
+///    [_minGhostCiphertextDecodedBytes] bytes (the sealed-box minimum;
+///    120+ hex characters), so hex-like page-furniture fragments never
+///    win. The first qualifying stripped hex string is returned.
+///  - Anything else (no `<pre>` at all, non-hex or too-short pre
+///    contents) throws [FormatException] - a whole page or partial
+///    garbage is never accepted.
+String extractGhostCiphertext(String body) {
+  final String trimmed = body.trim();
+  try {
+    decodeGhostHex(trimmed);
+    return trimmed;
+  } on FormatException {
+    // Not plain hex - fall through to the Yandex <pre> scan below.
+  }
+  for (final RegExpMatch match in _preElementPattern.allMatches(trimmed)) {
+    final String stripped = match.group(1)!.replaceAll(_whitespacePattern, '');
+    try {
+      final Uint8List decoded = decodeGhostHex(stripped);
+      if (decoded.length >= _minGhostCiphertextDecodedBytes) {
+        return stripped;
+      }
+    } on FormatException {
+      // Non-hex contents, or page-furniture short hex - keep scanning.
+    }
+  }
+  throw const FormatException(
+    'Ghost ciphertext not found in the Yandex wrapper response body',
+  );
+}
+
 /// Loads subscription content for [input] in WHITELIST mode, mirroring
 /// [fetchSubscriptionInput] but fetching the upstream subscription through
 /// the encrypted Ghost subscription-server protocol, tunneled directly
@@ -120,11 +176,16 @@ class GhostSubscriptionEnvelope {
 ///  - A NEW one-use X25519 request/response key pair is generated per
 ///    fetch; the server seals the JSON envelope
 ///    `{status: int, body: String, headers: Map of String}` back to the
-///    client public key decrypted from `b` and answers 200 with a body
-///    that is ONLY the (lower/upper-case) hex ciphertext. This module
-///    treats that body verbatim as ciphertext: no HTML parsing, no
-///    translation extraction - non-hex, malformed or tampered bodies and
-///    failed authentication throw [FormatException].
+///    client public key decrypted from `b` and answers 200 with the
+///    (lower/upper-case) hex ciphertext either as the plain body or as
+///    the only content of the Yandex Translate page's `<pre>` element.
+///    [extractGhostCiphertext] tries the plain-hex body first and then
+///    regex-scans `<pre>` elements (no HTML parser dependency): their
+///    contents are whitespace-stripped, must strict-decode as hex and
+///    must decode to at least 60 bytes (the sealed-box minimum, 120+
+///    hex characters), so page-furniture hex fragments never win.
+///    Non-qualifying bodies (no such `<pre>`, non-hex or too-short
+///    contents) and failed authentication throw [FormatException].
 ///  - A non-2xx OUTER status throws `Exception('HTTP <status>')` like the
 ///    direct fetcher; then the envelope is opened, non-2xx envelope
 ///    statuses throw the same `Exception('HTTP <status>')`, and a 2xx
@@ -212,10 +273,12 @@ Future<SubscriptionFetchResult> fetchWhitelistSubscriptionInput(
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('HTTP ${response.statusCode}');
     }
-    // The body is the hex ciphertext, verbatim. No HTML parsing, no tag
-    // stripping, no translation parsing: anything else throws here.
+    // The ciphertext arrives either as plain hex or embedded in the
+    // Yandex Translate page's <pre> wrapper; [extractGhostCiphertext]
+    // handles both with strict hex validation only - no HTML parser.
+    // Anything else throws before any crypto work.
     final Uint8List plaintext = await openGhostBoxHex(
-      response.body.trim(),
+      extractGhostCiphertext(response.body),
       keyPair.keyPair,
     );
     final GhostSubscriptionEnvelope envelope =
