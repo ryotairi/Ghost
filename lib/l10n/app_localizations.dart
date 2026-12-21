@@ -1592,6 +1592,54 @@ abstract class AppLocalizations {
   /// **'Active profile'**
   String get settingsRoutesProfileActive;
 
+  /// Rule editor dropdown label of the per-rule WARP policy (applies only while the global WARP setting is enabled and configured).
+  ///
+  /// In en, this message translates to:
+  /// **'When WARP is enabled'**
+  String get settingsRoutesWarpLabel;
+
+  /// Per-rule WARP option: wrap like any other target (the historical behavior).
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get settingsRoutesWarpDefault;
+
+  /// Per-rule WARP option: exempt this rule from the WARP exit (it keeps its original outbound).
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get settingsRoutesWarpOff;
+
+  /// Per-rule WARP option: wrap this rule through the WARP exit.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get settingsRoutesWarpOn;
+
+  /// Snackbar shown after the routing rules file was saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Rules exported'**
+  String get settingsRoutesExported;
+
+  /// Snackbar shown after importing the routing rules file, with the number of rules actually added.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count}'**
+  String settingsRoutesImported(int count);
+
+  /// Snackbar shown when picking, reading or parsing the routing rules file failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Import failed: {error}'**
+  String settingsRoutesImportFailed(String error);
+
+  /// Snackbar shown when the routing rules export failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Export failed: {error}'**
+  String settingsRoutesExportFailed(String error);
+
   /// Split-tunneling mode description for proxy mode.
   ///
   /// In en, this message translates to:

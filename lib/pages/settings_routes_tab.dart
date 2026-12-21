@@ -1,6 +1,10 @@
 // Copyright (C) 2026 rustyraven <rustyraven@extera.xyz>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/controllers/profiles_controller.dart';
@@ -8,6 +12,7 @@ import 'package:ghost_proxy/utils/l10n.dart';
 import 'package:provider/provider.dart';
 
 import '../backend/routing_rule.dart';
+import '../backend/routing_rules_codec.dart';
 import '../controllers/settings_controller.dart';
 import '../theme.dart';
 import 'settings_warp_card.dart';
@@ -49,13 +54,28 @@ class _SettingsRoutesTabState extends State<SettingsRoutesTab> {
           ),
         ),
         const SizedBox(height: 16),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _openEditor,
-            icon: const Icon(Icons.add),
-            label: Text(context.l10n.settingsRoutesAddRule),
-          ),
+        OverflowBar(
+          alignment: MainAxisAlignment.start,
+          spacing: 8,
+          overflowAlignment: OverflowBarAlignment.start,
+          overflowSpacing: 8,
+          children: <Widget>[
+            TextButton.icon(
+              onPressed: _openEditor,
+              icon: const Icon(Icons.add),
+              label: Text(context.l10n.settingsRoutesAddRule),
+            ),
+            TextButton.icon(
+              onPressed: _exportRules,
+              icon: const Icon(Icons.file_upload_outlined),
+              label: Text(context.l10n.settingsAppsExportButton),
+            ),
+            TextButton.icon(
+              onPressed: _importRules,
+              icon: const Icon(Icons.file_download_outlined),
+              label: Text(context.l10n.settingsAppsImportButton),
+            ),
+          ],
         ),
         for (int i = 0; i < rules.length; i++)
           Padding(
@@ -232,6 +252,116 @@ class _SettingsRoutesTabState extends State<SettingsRoutesTab> {
     await _persistRules(rules);
   }
 
+  /// Exports every current rule as `ghost_routing_rules.json` through the
+  /// native save dialog (encodeRoutingRules). A null destination URI means
+  /// the user cancelled: no snackbar, no error; picker/codec failures show
+  /// the error snackbar instead of crashing.
+  Future<void> _exportRules() async {
+    // Captured before the picker await: the snackbar is shown even after
+    // the async gap via the state object, not through the build context.
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final List<RoutingRule> rules = context
+        .read<SettingsController>()
+        .settings
+        .routingRules;
+    final Uint8List bytes = Uint8List.fromList(
+      utf8.encode(encodeRoutingRules(rules)),
+    );
+    try {
+      final Uri? destination = await FilePicker.saveFile(
+        fileName: 'ghost_routing_rules.json',
+        bytes: bytes,
+        mimeType: 'application/json',
+      );
+      if (destination == null) {
+        // Cancelled in the save dialog: no snackbar, no error.
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(context.l10n.settingsRoutesExported)),
+        );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.settingsRoutesExportFailed('$error')),
+          ),
+        );
+    }
+  }
+
+  /// Imports rules from a picker-selected JSON file (decodeRoutingRules):
+  /// only rules not already present (structural equality) are appended,
+  /// duplicates within the imported list collapse too, and the merged list
+  /// persists once. A null picked file means cancelled; picker/file/codec
+  /// failures show the error snackbar instead of crashing.
+  Future<void> _importRules() async {
+    // Captured before the async gaps (see _exportRules); the controller is
+    // the provider singleton, so its `.settings` read below after the gaps
+    // sees the latest list without touching the build context.
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final SettingsController controller = context.read<SettingsController>();
+    List<RoutingRule> imported;
+    try {
+      final PlatformFile? picked = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: <String>['json'],
+      );
+      if (picked == null) {
+        // Cancelled in the picker: no snackbar, no error.
+        return;
+      }
+      imported = decodeRoutingRules(utf8.decode(await picked.readAsBytes()));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.settingsRoutesImportFailed('$error')),
+          ),
+        );
+      return;
+    }
+    // Merge against the controller's LATEST rules (read after the async
+    // gaps): append only rules not already present, collapsing duplicates
+    // within the imported list as well.
+    final List<RoutingRule> merged = <RoutingRule>[
+      ...controller.settings.routingRules,
+    ];
+    final Set<RoutingRule> seen = <RoutingRule>{...merged};
+    int added = 0;
+    for (final RoutingRule rule in imported) {
+      if (seen.add(rule)) {
+        merged.add(rule);
+        added++;
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    await _persistRules(merged);
+    if (!mounted) {
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(context.l10n.settingsRoutesImported(added))),
+      );
+  }
+
   /// Opens the shared rule editor for a NEW rule (the result is appended
   /// at the end of the list, i.e. lowest priority).
   Future<void> _openEditor() async {
@@ -313,7 +443,10 @@ class _ActionChip extends StatelessWidget {
 }
 
 /// Shared rule editor dialog for ADD and EDIT: name (optional), action,
-/// the proxy-profile picker (action 'proxy' only), and the matcher fields
+/// the proxy-profile picker and the per-rule WARP policy dropdown
+/// (both proxy-action only; direct/block rules reset both to their
+/// defaults, like the outbound they resolve to ignores them), and the
+/// matcher fields
 /// (domains, IP CIDRs, ports, network, protocol, packages). Save trims,
 /// splits the comma fields into lists (dropping
 /// blanks) and pops the built [RoutingRule]; Cancel discards. No other
@@ -339,6 +472,7 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
   late String _network;
   late String _protocol;
   late String _profileId;
+  late String _warpMode;
 
   @override
   void initState() {
@@ -363,6 +497,9 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
         ? initial.protocol
         : '';
     _profileId = initial.profileId;
+    _warpMode = RoutingRule.warpModes.contains(initial.warpMode)
+        ? initial.warpMode
+        : RoutingRule.defaultWarpMode;
   }
 
   @override
@@ -389,9 +526,25 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
     return entries;
   }
 
+  /// The dropdown label of a per-rule WARP policy value (the raw values
+  /// are the RoutingRule.warpModes entries, never displayed verbatim).
+  String _warpModeLabel(String mode) {
+    switch (mode) {
+      case 'off':
+        return context.l10n.settingsRoutesWarpOff;
+      case 'on':
+        return context.l10n.settingsRoutesWarpOn;
+      default:
+        return context.l10n.settingsRoutesWarpDefault;
+    }
+  }
+
   /// Closes with the built rule: trims every text field, splits the comma
   /// fields into lists (dropping blanks) and copies the edited rule with
-  /// the fields replaced (a new rule starts enabled).
+  /// the fields replaced (a new rule starts enabled). 'direct'/'block'
+  /// rules reset the profile target AND the per-rule WARP policy (only
+  /// 'proxy'-routed rules can be WARP-wrapped), like the outbound they
+  /// resolve to ignores both.
   void _save() {
     final RoutingRule base = widget.initial ?? const RoutingRule();
     final RoutingRule rule = base.copyWith(
@@ -404,6 +557,7 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
       protocol: _protocol,
       packages: _listFromCommas(_packagesController.text),
       profileId: _action == 'proxy' ? _profileId : '',
+      warpMode: _action == 'proxy' ? _warpMode : RoutingRule.defaultWarpMode,
     );
     Navigator.of(context).pop(rule);
   }
@@ -492,6 +646,26 @@ class _RuleEditorDialogState extends State<_RuleEditorDialog> {
                       return;
                     }
                     setState(() => _profileId = value);
+                  },
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: _warpMode,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.settingsRoutesWarpLabel,
+                  ),
+                  items: <DropdownMenuItem<String>>[
+                    for (final String mode in RoutingRule.warpModes)
+                      DropdownMenuItem<String>(
+                        value: mode,
+                        child: Text(_warpModeLabel(mode)),
+                      ),
+                  ],
+                  onChanged: (String? value) {
+                    if (value == null) {
+                      return;
+                    }
+                    setState(() => _warpMode = value);
                   },
                 ),
                 const SizedBox(height: 16),

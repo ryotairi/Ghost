@@ -1093,6 +1093,47 @@
   "@settingsRoutesProfileActive": {
     "description": "Rule proxy profile dropdown option: the active profile."
   },
+  "settingsRoutesWarpLabel": "When WARP is enabled",
+  "@settingsRoutesWarpLabel": {
+    "description": "Rule editor dropdown label of the per-rule WARP policy (applies only while the global WARP setting is enabled and configured)."
+  },
+  "settingsRoutesWarpDefault": "Default",
+  "@settingsRoutesWarpDefault": {
+    "description": "Per-rule WARP option: wrap like any other target (the historical behavior)."
+  },
+  "settingsRoutesWarpOff": "Off",
+  "@settingsRoutesWarpOff": {
+    "description": "Per-rule WARP option: exempt this rule from the WARP exit (it keeps its original outbound)."
+  },
+  "settingsRoutesWarpOn": "On",
+  "@settingsRoutesWarpOn": {
+    "description": "Per-rule WARP option: wrap this rule through the WARP exit."
+  },
+  "settingsRoutesExported": "Rules exported",
+  "@settingsRoutesExported": {
+    "description": "Snackbar shown after the routing rules file was saved."
+  },
+  "settingsRoutesImported": "Imported {count}",
+  "@settingsRoutesImported": {
+    "description": "Snackbar shown after importing the routing rules file, with the number of rules actually added.",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "settingsRoutesImportFailed": "Import failed: {error}",
+  "@settingsRoutesImportFailed": {
+    "description": "Snackbar shown when picking, reading or parsing the routing rules file failed.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "settingsRoutesExportFailed": "Export failed: {error}",
+  "@settingsRoutesExportFailed": {
+    "description": "Snackbar shown when the routing rules export failed.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
 
   "settingsAppsModeProxyDesc": "Selected apps use the proxy.",
   "@settingsAppsModeProxyDesc": {

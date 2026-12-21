@@ -869,6 +869,36 @@ class AppLocalizationsRu extends AppLocalizations {
   String get settingsRoutesProfileActive => 'Активный профиль';
 
   @override
+  String get settingsRoutesWarpLabel => 'Если WARP включён';
+
+  @override
+  String get settingsRoutesWarpDefault => 'По умолчанию';
+
+  @override
+  String get settingsRoutesWarpOff => 'Выключить';
+
+  @override
+  String get settingsRoutesWarpOn => 'Включить';
+
+  @override
+  String get settingsRoutesExported => 'Правила экспортированы';
+
+  @override
+  String settingsRoutesImported(int count) {
+    return 'Импортировано: $count';
+  }
+
+  @override
+  String settingsRoutesImportFailed(String error) {
+    return 'Не удалось импортировать: $error';
+  }
+
+  @override
+  String settingsRoutesExportFailed(String error) {
+    return 'Не удалось экспортировать: $error';
+  }
+
+  @override
   String get settingsAppsModeProxyDesc =>
       'Выбранные приложения используют прокси.';
 

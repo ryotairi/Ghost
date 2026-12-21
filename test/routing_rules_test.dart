@@ -409,8 +409,13 @@ void main() {
             domains: <String>['ads.example', 'full:ex.com'],
             ports: '80',
             network: 'tcp',
+            warpMode: 'off',
           ),
-          RoutingRule(action: 'direct', ipCidrs: <String>['10.0.0.0/8']),
+          RoutingRule(
+            action: 'direct',
+            ipCidrs: <String>['10.0.0.0/8'],
+            warpMode: 'on',
+          ),
         ],
       );
       final AppSettings restored = AppSettings.fromJson(original.toJson());
@@ -419,7 +424,9 @@ void main() {
       expect(restored.routingRules[1], original.routingRules[1]);
       expect(restored.routingRules[0].enabled, isFalse);
       expect(restored.routingRules[0].action, 'block');
+      expect(restored.routingRules[0].warpMode, 'off');
       expect(restored.routingRules[1].action, 'direct');
+      expect(restored.routingRules[1].warpMode, 'on');
     });
 
     test('an EMPTY rules list persists and stays empty (no fallback)', () {

@@ -7,11 +7,15 @@
 // package entry through the picker's "Enter package ID manually" path, which
 // is the only source of apps off Android - listInstalledApps resolves to []
 // on the test host), the routing rule editor adds rules plus the row
-// controls switch, reorder and delete, and the WARP card generates a
-// config, enables the exit and persists the MASQUE mode choices through a
-// real store reload. The device identity page is reached from the menu and
-// its HWID tile is asserted. The clipboard paths (Export/Import) are not
-// covered here: the platform clipboard channel is unbound in widget tests.
+// controls switch, reorder and delete, the Export/Import buttons of the
+// Routes tab are present (never invoked: the native file-picker channels
+// are unbound in widget tests), and a proxy rule can select the per-rule
+// WARP off mode and persist it through the store, while the WARP card
+// generates a config, enables the exit and persists the MASQUE mode choices
+// through a real store reload. The device identity page is reached from the
+// menu and its HWID tile is asserted. The clipboard paths (Export/Import) of
+// the Apps tab are not covered here: the platform clipboard channel is
+// unbound in widget tests.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
@@ -320,6 +324,94 @@ void main() {
       ),
     ]);
   });
+
+  testWidgets('Routes subpage: Export and Import buttons are present', (
+    WidgetTester tester,
+  ) async {
+    // Tall viewport: the WARP card sits above the rule list, so the action
+    // row needs the extra room to be built (a ListView builds lazily off
+    // screen) and tappable without scrolling.
+    final double physicalHeight = tester.view.physicalSize.height;
+    final double physicalWidth = tester.view.physicalSize.width;
+    final double ratio = tester.view.devicePixelRatio;
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = Size(physicalWidth, physicalHeight);
+      tester.view.devicePixelRatio = ratio;
+    });
+    await tester.pumpWidget(buildHost(preferences, settings));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+
+    // The row of rule-list actions: Add rule, Export, Import. The picker
+    // buttons are only ASSERTED here - the native file-picker channels are
+    // unbound in widget tests and must not be invoked.
+    expect(find.text('Add rule'), findsOneWidget);
+    expect(find.text('Export'), findsOneWidget);
+    expect(find.text('Import'), findsOneWidget);
+    expect(find.byIcon(Icons.file_upload_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
+  });
+
+  testWidgets(
+    'Routes subpage: a proxy rule selects the WARP off mode and persists it',
+    (WidgetTester tester) async {
+      // Tall viewport: the WARP card sits above the rule list, so the rule
+      // controls need the extra room to be built and tappable without
+      // scrolling.
+      final double physicalHeight = tester.view.physicalSize.height;
+      final double physicalWidth = tester.view.physicalSize.width;
+      final double ratio = tester.view.devicePixelRatio;
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.physicalSize = Size(physicalWidth, physicalHeight);
+        tester.view.devicePixelRatio = ratio;
+      });
+      await tester.pumpWidget(buildHost(preferences, settings));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Routes'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add rule'));
+      await tester.pumpAndSettle();
+
+      // The action stays 'proxy' (default), so the per-rule WARP dropdown
+      // is shown directly after the profile picker.
+      final Finder warpField = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'When WARP is enabled',
+      );
+      expect(warpField, findsOneWidget);
+
+      await tester.enterText(ruleField(0), 'Warp off');
+      await tester.enterText(ruleField(1), 'example.net');
+
+      await tester.tap(warpField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Off').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      const RoutingRule saved = RoutingRule(
+        enabled: true,
+        name: 'Warp off',
+        action: 'proxy',
+        domains: <String>['example.net'],
+        warpMode: 'off',
+      );
+      expect(settings.settings.routingRules, <RoutingRule>[saved]);
+
+      // The persisted blob round-trips through the real store reload.
+      final SettingsController reloaded = SettingsController(
+        store: AppSettingsStore(preferences: preferences),
+      )..load();
+      expect(reloaded.settings.routingRules, <RoutingRule>[saved]);
+    },
+  );
 
   testWidgets('Routes subpage: switch, reorder and delete persist per action', (
     WidgetTester tester,

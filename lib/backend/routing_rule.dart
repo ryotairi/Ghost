@@ -33,11 +33,22 @@ class RoutingRule {
     this.protocol = '',
     this.packages = const <String>[],
     this.profileId = '',
+    this.warpMode = defaultWarpMode,
   });
 
   /// Rule actions accepted for [action], in dropdown display order. Unknown
   /// values loaded from storage fall back to [defaultAction].
   static const List<String> actions = <String>['proxy', 'direct', 'block'];
+
+  /// Per-rule WARP policies accepted for [warpMode], in dropdown display
+  /// order. Unknown values loaded from storage fall back to
+  /// [defaultWarpMode].
+  static const List<String> warpModes = <String>['default', 'off', 'on'];
+
+  /// Default per-rule WARP policy: behave exactly as before the per-rule
+  /// WARP setting existed (wrap through the WARP exit when the global WARP
+  /// setting is enabled and configured).
+  static const String defaultWarpMode = 'default';
 
   /// Default action for a new rule.
   static const String defaultAction = 'proxy';
@@ -107,6 +118,19 @@ class RoutingRule {
   /// whose injection was skipped falls back to that proxy tag too. Only
   /// meaningful for the 'proxy' action ('direct'/'block' ignore it).
   final String profileId;
+
+  /// Per-rule WARP policy, one of [warpModes]: 'default' and 'on' wrap
+  /// this rule's outbound through the native WARP exit exactly like any
+  /// other target (see ensureWarpConfig in lib/backend/config_merge.dart)
+  /// when the GLOBAL WARP setting is enabled AND configured, while 'off'
+  /// opts this rule out - it keeps pointing at its original outbound so
+  /// that connection does NOT get the WARP hop. When the global WARP
+  /// setting is off or unconfigured all three values do nothing (nothing
+  /// wraps, the config is handed back verbatim). Never emitted into the
+  /// sing-box config and irrelevant to [toSingboxRule]; it only shapes the
+  /// WARP merge step. 'direct'/'block' rules always store
+  /// [defaultWarpMode].
+  final String warpMode;
 
   /// Parses [ports] text into sing-box `port` int values and `port_range`
   /// "low-high" values: entries are comma/space separated; a plain int in
@@ -320,6 +344,7 @@ class RoutingRule {
     String? protocol,
     List<String>? packages,
     String? profileId,
+    String? warpMode,
   }) {
     return RoutingRule(
       enabled: enabled ?? this.enabled,
@@ -332,6 +357,7 @@ class RoutingRule {
       protocol: protocol ?? this.protocol,
       packages: packages ?? this.packages,
       profileId: profileId ?? this.profileId,
+      warpMode: warpMode ?? this.warpMode,
     );
   }
 
@@ -347,7 +373,8 @@ class RoutingRule {
         other.network == network &&
         other.protocol == protocol &&
         _listEquals(other.packages, packages) &&
-        other.profileId == profileId;
+        other.profileId == profileId &&
+        other.warpMode == warpMode;
   }
 
   @override
@@ -360,6 +387,7 @@ class RoutingRule {
       network,
       protocol,
       profileId,
+      warpMode,
       Object.hashAll(domains),
       Object.hashAll(ipCidrs),
       Object.hashAll(packages),
@@ -378,6 +406,7 @@ class RoutingRule {
       'protocol': protocol,
       'packages': <Object?>[...packages],
       'profileId': profileId,
+      'warpMode': warpMode,
     };
   }
 
@@ -385,7 +414,8 @@ class RoutingRule {
   /// value yields null, which the settings list loader skips) and
   /// per-field on its content - an unknown action becomes 'proxy', a
   /// [network]/[protocol] value outside [networks]/[protocols] becomes '',
-  /// a missing `enabled` stays enabled, string lists are trimmed, blank
+  /// a missing `enabled` stays enabled, a missing/non-string/unknown
+  /// `warpMode` becomes [defaultWarpMode], string lists are trimmed, blank
   /// and non-string entries dropped, order-preserving deduped
   /// ([_cleanStringList]), and scalar/garbage values fall back to the
   /// [RoutingRule] defaults.
@@ -396,6 +426,7 @@ class RoutingRule {
     final Object? action = raw['action'];
     final Object? network = raw['network'];
     final Object? protocol = raw['protocol'];
+    final Object? warpMode = raw['warpMode'];
     return RoutingRule(
       enabled: raw['enabled'] is bool ? raw['enabled']! as bool : true,
       name: raw['name'] is String ? raw['name']! as String : '',
@@ -411,6 +442,9 @@ class RoutingRule {
           : '',
       packages: _cleanStringList(raw['packages']),
       profileId: raw['profileId'] is String ? raw['profileId']! as String : '',
+      warpMode: warpMode is String && warpModes.contains(warpMode)
+          ? warpMode
+          : defaultWarpMode,
     );
   }
 }

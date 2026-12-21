@@ -993,8 +993,11 @@ class ConnectionController extends ChangeNotifier {
   /// (ensureWarpConfig): when warp.enabled && warp.configured, every
   /// proxied target - including the route rules just emitted above - is
   /// re-routed through a native WARP wrapper so the chain becomes
-  /// client -> chosen proxy -> WARP -> internet. The injected tun uses
-  /// the user's tun stack setting (AppSettings.tunStack, gvisor default);
+  /// client -> chosen proxy -> WARP -> internet, EXCEPT the emitted rules
+  /// whose per-rule warpMode is 'off' (they keep their original outbound;
+  /// with WARP itself off or unconfigured nothing wraps at all). The
+  /// injected tun uses the user's tun stack setting (AppSettings.tunStack,
+  /// gvisor default);
   /// libbox's gvisor userspace stack registers TCP streams from the tun,
   /// which the historical fixed `mixed` stack never did on the device. The
   /// Android VPN bridge consumes the returned string directly; libbox only
@@ -1035,6 +1038,7 @@ class ConnectionController extends ChangeNotifier {
         dnsHijack: appSettings.dnsHijack,
       ),
       warp: appSettings.warp,
+      routingRules: appSettings.routingRules,
     );
   }
 
@@ -1072,7 +1076,10 @@ class ConnectionController extends ChangeNotifier {
     // FINAL transform (after the dns section) the persisted WARP exit is
     // applied (ensureWarpConfig): the wrapped result is what gets written,
     // so every proxied target - including the rules emitted above - is
-    // re-routed through native WARP when the setting is enabled.
+    // re-routed through native WARP when the setting is enabled, EXCEPT
+    // the emitted rules whose per-rule warpMode is 'off' (they keep their
+    // original outbound; with WARP itself off or unconfigured nothing
+    // wraps at all).
     final (
       String injected,
       Map<String, String> routeProfileTags,
@@ -1107,6 +1114,7 @@ class ConnectionController extends ChangeNotifier {
         dnsStrategy: appSettings.dnsStrategy,
       ),
       warp: appSettings.warp,
+      routingRules: appSettings.routingRules,
     );
     await file.writeAsString(config, flush: true);
     return file.path;

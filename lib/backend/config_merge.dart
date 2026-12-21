@@ -1316,6 +1316,16 @@ const Set<String> _warpSkipTypes = <String>{
 /// (`client -> chosen proxy -> WARP -> internet`) and the routing tables
 /// are repointed at the wrappers, otherwise [config] is returned verbatim.
 ///
+/// Per-rule opt-out ([routingRules]): when the same [routingRules] list was
+/// already emitted into `route.rules` by [ensureUserRouteRules], enabled
+/// rules with RoutingRule.warpMode 'off' are skipped - their matchers and
+/// original `outbound` stay exactly as emitted (no wrapper for them, and
+/// no orphan wrapper for an outbound only they referenced). 'default' and
+/// 'on' behave like any other outbound target (wrapped like today). With
+/// the WARP setting off or unconfigured nothing wraps at all, so all three
+/// values do nothing. When [routingRules] is omitted (default) the config
+/// is wrapped exactly as before the per-rule setting existed.
+///
 /// Exported for BOTH config-write paths (ConnectionController
 /// ._buildActiveConfig / ._writeActiveConfig), which call it as the FINAL
 /// pure config transformation - after the Android
@@ -1323,7 +1333,8 @@ const Set<String> _warpSkipTypes = <String>{
 /// sees and rewrites the already emitted user route rules: a rule
 /// targeting the default `proxy` outbound and a rule targeting an
 /// injected `ghost-prof-...` selector each get their own wrapper and
-/// retain their respective chosen first-hop profile.
+/// retain their respective chosen first-hop profile (unless opted out
+/// per-rule, see [routingRules]).
 ///
 /// Per-transport emission (tags `ghost-warp-g<generation>-<mode>-<N>`,
 /// one wrapper per upstream target, appended in routing-table order:
@@ -1352,11 +1363,27 @@ const Set<String> _warpSkipTypes = <String>{
 ///   false), input that does not parse as a JSON object (or fails to parse
 ///   at all), and every invalid config shape listed below: [config] is
 ///   returned verbatim (user data is never overwritten).
+/// - Per-rule opt-out ([routingRules]): the enabled entries of
+///   [routingRules] are located as the contiguous `route.rules` block
+///   [ensureUserRouteRules] emitted, positioned by matcher shape alone
+///   (both sides drop their `outbound` key, which also finds the block
+///   when the merger has ALREADY rewritten it - the idempotence
+///   guarantee); sniff/dns-hijack entries and the profile's own rules sit
+///   OUTSIDE the block and need no offset arithmetic. Enabled entries
+///   whose RoutingRule.warpMode is exactly 'off' mark their block position
+///   as excluded: such a rule never contributes an upstream target and
+///   never gets its `outbound` rewritten (it keeps the original raw
+///   outbound), while rules sharing the same target still wrap normally
+///   and `route.final` is handled independently. An outbound referenced
+///   ONLY by excluded rules therefore gains no wrapper at all. A block
+///   that cannot be located (rules not emitted, malformed shapes) and an
+///   omitted [routingRules] exclude nothing - the historical behavior.
 /// - The tag -> type index is built from `outbounds` AND `endpoints`
 ///   (sing-box 1.11+ typed endpoints are addressable by route rules
 ///   exactly like outbounds); first occurrence wins on a duplicated tag.
 /// - Upstream targets: `route.final` (when a string) and the string
-///   `outbound` of every `route.rules` entry, in that order, deduped.
+///   `outbound` of every `route.rules` entry EXCEPT the excluded
+///   per-rule-opt-out positions above, in that order, deduped.
 ///   When `route.final` is ABSENT but an outbound/endpoint tagged `proxy`
 ///   exists (of a wrappable type), `proxy` is included FIRST and
 ///   `route.final` is set to its wrapper below. Unknown tags (missing
@@ -1367,7 +1394,8 @@ const Set<String> _warpSkipTypes = <String>{
 ///   untouched, matchers and actions preserved.
 /// - Wrapping: every unique upstream target creates exactly one wrapper;
 ///   `route.final` and every matching rule `outbound` value are rewritten
-///   to their wrapper's tag. Selector/urltest TARGETS are wrapped when a
+///   to their wrapper's tag (excluded opt-out rule positions keep their
+///   original `outbound`). Selector/urltest TARGETS are wrapped when a
 ///   route directly targets them, but their member lists/default are
 ///   never touched - no wrapper is ever added to selector/urltest
 ///   membership. A rewritten rule entry is replaced as a shallow COPY so
@@ -1381,7 +1409,10 @@ const Set<String> _warpSkipTypes = <String>{
 ///   rewritten targets now resolve to `warp`/`masque` typed entries and
 ///   are skipped as upstreams (and the no-longer-absent `route.final`
 ///   suppresses the implicit `proxy` inclusion), so no new wrappers are
-///   added and the input is handed back verbatim.
+///   added and the input is handed back verbatim. With [routingRules] the
+///   per-rule opt-out block is still found the same way (matcher shapes
+///   match with the `outbound` key dropped, wrapped or not), so excluded
+///   positions stay excluded and nothing new wraps.
 /// - Cache flag: `experimental.cache_file` is ensured as an object with
 ///   `enabled: true` plus `store_warp_config: true` (wireguard mode) or
 ///   `store_masque_config: true` (masque mode), preserving every other
@@ -1392,7 +1423,11 @@ const Set<String> _warpSkipTypes = <String>{
 ///   merge aborts with the original input.
 /// - Output is re-encoded with `JsonEncoder.withIndent('  ')` like every
 ///   other merge helper; a no-op call is byte-identical input.
-String ensureWarpConfig(String config, {required WarpSettings warp}) {
+String ensureWarpConfig(
+  String config, {
+  required WarpSettings warp,
+  List<RoutingRule> routingRules = const <RoutingRule>[],
+}) {
   if (!warp.enabled || !warp.configured) {
     return config;
   }
@@ -1432,6 +1467,14 @@ String ensureWarpConfig(String config, {required WarpSettings warp}) {
   if (rawExperimental != null && rawExperimental is! Map) {
     return config;
   }
+
+  // Per-rule WARP opt-out: positions in `route.rules` whose emitted user
+  // routing rule carries warpMode 'off' (see [_excludedRulePositions] and
+  // the doc comment above).
+  final Set<int> excludedRules = rawRules is List
+      ? _excludedRulePositions(rawRules, routingRules)
+      : const <int>{};
+
   final Map<String, Object?> experimental = rawExperimental is Map
       ? Map<String, Object?>.from(rawExperimental)
       : <String, Object?>{};
@@ -1494,8 +1537,9 @@ String ensureWarpConfig(String config, {required WarpSettings warp}) {
     }
   }
   if (rawRules is List) {
-    for (final Object? entry in rawRules) {
-      if (entry is Map) {
+    for (int i = 0; i < rawRules.length; i++) {
+      final Object? entry = rawRules[i];
+      if (entry is Map && !excludedRules.contains(i)) {
         add(entry['outbound']);
       }
     }
@@ -1594,6 +1638,12 @@ String ensureWarpConfig(String config, {required WarpSettings warp}) {
       if (entry is! Map) {
         continue;
       }
+      // warpMode 'off' rules keep their ORIGINAL outbound: never
+      // rewritten, never an orphan wrapper target (below in the rewrite
+      // and above in the target collection).
+      if (excludedRules.contains(i)) {
+        continue;
+      }
       final Object? outbound = entry['outbound'];
       if (outbound is String && tagsByTarget.containsKey(outbound)) {
         rules[i] = (Map<String, Object?>.from(entry)
@@ -1627,4 +1677,71 @@ String ensureWarpConfig(String config, {required WarpSettings warp}) {
   root['experimental'] = experimental;
 
   return const JsonEncoder.withIndent('  ').convert(root);
+}
+
+/// Locates the contiguous `route.rules` block that [ensureUserRouteRules]
+/// emitted for the enabled entries of [routingRules] and returns the
+/// positions (indexes into [rules]) whose enabled rule carries warpMode
+/// exactly 'off' - the per-rule WARP opt-out positions consumed by
+/// [ensureWarpConfig].
+///
+/// The block is found by matcher shape alone: for every enabled rule the
+/// matcher map its [RoutingRule.toSingboxRule] produces is compared
+/// against the actual entry AFTER dropping the `outbound` key from both
+/// sides (the tags the emitted rules carry - `proxy`, `ghost-prof-...` or
+/// an already-written WARP wrapper tag - are unknown here and must not
+/// matter). Every entry of the expected span must match in order, and the
+/// FIRST complete contiguous match from index 0 wins; entries above the
+/// block (sniffer/hijack rules) and the profile's own rules below it need
+/// no offset arithmetic. When the span cannot be located (the rules were
+/// not emitted, malformed shapes, [routingRules] empty) NOTHING is
+/// excluded and the caller wraps exactly as before the per-rule setting.
+///
+/// Disabled [routingRules] entries are skipped (they were never emitted).
+/// Neither input map is mutated: both sides are shallow-copied before the
+/// `outbound` key is removed, and JSON-encoded forms are compared so
+/// decoded and builder-built maps compare shape-equal regardless of their
+/// concrete list types.
+Set<int> _excludedRulePositions(
+  List<Object?> rules,
+  List<RoutingRule> routingRules,
+) {
+  final List<RoutingRule> enabled = <RoutingRule>[
+    for (final RoutingRule rule in routingRules)
+      if (rule.enabled) rule,
+  ];
+  if (enabled.isEmpty) {
+    return const <int>{};
+  }
+  // Matcher shapes of the expected block, outbound-tag-independent: the
+  // placeholder tag values handed to toSingboxRule are dropped again with
+  // the `outbound` key itself.
+  final List<String> expected = <String>[
+    for (final RoutingRule rule in enabled)
+      jsonEncode(
+        Map<String, Object?>.from(
+          rule.toSingboxRule(proxyOutbound: '', directOutbound: ''),
+        )..remove('outbound'),
+      ),
+  ];
+  final int span = enabled.length;
+  for (int start = 0; start + span <= rules.length; start++) {
+    bool matched = true;
+    for (int offset = 0; offset < span; offset++) {
+      final Object? entry = rules[start + offset];
+      if (entry is! Map ||
+          jsonEncode(Map<String, Object?>.from(entry)..remove('outbound')) !=
+              expected[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      return <int>{
+        for (int offset = 0; offset < span; offset++)
+          if (enabled[offset].warpMode == 'off') start + offset,
+      };
+    }
+  }
+  return const <int>{}; // Block not found: nothing is excluded.
 }

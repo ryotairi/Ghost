@@ -866,6 +866,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsRoutesProfileActive => 'Active profile';
 
   @override
+  String get settingsRoutesWarpLabel => 'When WARP is enabled';
+
+  @override
+  String get settingsRoutesWarpDefault => 'Default';
+
+  @override
+  String get settingsRoutesWarpOff => 'Off';
+
+  @override
+  String get settingsRoutesWarpOn => 'On';
+
+  @override
+  String get settingsRoutesExported => 'Rules exported';
+
+  @override
+  String settingsRoutesImported(int count) {
+    return 'Imported $count';
+  }
+
+  @override
+  String settingsRoutesImportFailed(String error) {
+    return 'Import failed: $error';
+  }
+
+  @override
+  String settingsRoutesExportFailed(String error) {
+    return 'Export failed: $error';
+  }
+
+  @override
   String get settingsAppsModeProxyDesc => 'Selected apps use the proxy.';
 
   @override

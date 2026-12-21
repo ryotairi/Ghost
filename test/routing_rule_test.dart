@@ -3,7 +3,8 @@
 
 // Unit tests for RoutingRule: the persisted user routing rule value type
 // (Exclave-style). Covers toJson/fromJson normalization (unknown action,
-// network/protocol whitelists, string list cleanup, non-map garbage ->
+// network/protocol whitelists, per-rule WARP mode whitelist, string list
+// cleanup, non-map garbage ->
 // null), copyWith and structural equality, and the sing-box 1.14 emit
 // shape (toSingboxRule): full:/keyword:/plain domain entry mapping,
 // ip_cidr, port / port_range parsing, network/protocol/package_name
@@ -30,10 +31,15 @@ void main() {
       expect(rule.network, '');
       expect(rule.protocol, '');
       expect(rule.packages, isEmpty);
+      expect(rule.profileId, '');
+      expect(rule.warpMode, RoutingRule.defaultWarpMode);
+      expect(rule.warpMode, 'default');
     });
 
-    test('exposes the action/network/protocol value sets', () {
+    test('exposes the action/network/protocol/warp value sets', () {
       expect(RoutingRule.actions, <String>['proxy', 'direct', 'block']);
+      expect(RoutingRule.warpModes, <String>['default', 'off', 'on']);
+      expect(RoutingRule.warpModes, contains(RoutingRule.defaultWarpMode));
       expect(RoutingRule.networks.toSet().toList()..sort(), <String>[
         '',
         'tcp',
@@ -254,6 +260,7 @@ void main() {
       expect(rule.action, 'proxy');
       expect(rule.network, '');
       expect(rule.protocol, '');
+      expect(rule.warpMode, RoutingRule.defaultWarpMode);
       // Named values pass through.
       expect(
         RoutingRule.fromJson(<String, Object?>{'network': 'udp'})!.network,
@@ -267,6 +274,42 @@ void main() {
       expect(
         RoutingRule.fromJson(<String, Object?>{'network': ''})!.network,
         '',
+      );
+    });
+
+    test('warpMode: named values pass through, unknown ones normalize', () {
+      // Every listed mode is kept verbatim.
+      for (final String mode in RoutingRule.warpModes) {
+        expect(
+          RoutingRule.fromJson(<String, Object?>{'warpMode': mode})!.warpMode,
+          mode,
+        );
+      }
+      // Missing, non-string and unknown values fall back to the default.
+      expect(
+        RoutingRule.fromJson(const <String, Object?>{})!.warpMode,
+        RoutingRule.defaultWarpMode,
+      );
+      expect(
+        RoutingRule.fromJson(const <String, Object?>{'warpMode': 'bypass'})!
+            .warpMode,
+        RoutingRule.defaultWarpMode,
+      );
+      expect(
+        RoutingRule.fromJson(const <String, Object?>{
+          'warpMode': 'DEFAULT', // Case-sensitive whitelist.
+        })!.warpMode,
+        RoutingRule.defaultWarpMode,
+      );
+      expect(
+        RoutingRule.fromJson(const <String, Object?>{'warpMode': 42})!.warpMode,
+        RoutingRule.defaultWarpMode,
+      );
+      expect(
+        RoutingRule.fromJson(const <String, Object?>{
+          'warpMode': <Object?>['off'],
+        })!.warpMode,
+        RoutingRule.defaultWarpMode,
       );
     });
 
@@ -312,6 +355,7 @@ void main() {
         network: 'udp',
         protocol: 'dns',
         packages: <String>['com.example.app'],
+        warpMode: 'on',
       );
       final RoutingRule restored = RoutingRule.fromJson(original.toJson())!;
       expect(restored, original);
@@ -323,6 +367,7 @@ void main() {
       expect(restored.network, 'udp');
       expect(restored.protocol, 'dns');
       expect(restored.packages, original.packages);
+      expect(restored.warpMode, 'on');
       // round-trip twice to prove persistence stability.
       expect(RoutingRule.fromJson(restored.toJson())! == restored, isTrue);
     });
@@ -338,6 +383,8 @@ void main() {
         network: 'tcp',
         protocol: 'dns',
         packages: <String>['com.example.app'],
+        profileId: '',
+        warpMode: 'off',
       );
       expect(rule.toJson(), <String, Object?>{
         'enabled': false,
@@ -350,6 +397,7 @@ void main() {
         'protocol': 'dns',
         'packages': <Object?>['com.example.app'],
         'profileId': '',
+        'warpMode': 'off',
       });
     });
   });
@@ -377,6 +425,7 @@ void main() {
         network: 'udp',
         protocol: 'quic',
         packages: <String>['com.c.d'],
+        warpMode: 'off',
       );
       expect(copy.enabled, isFalse);
       expect(copy.name, 'b');
@@ -387,6 +436,7 @@ void main() {
       expect(copy.network, 'udp');
       expect(copy.protocol, 'quic');
       expect(copy.packages, <String>['com.c.d']);
+      expect(copy.warpMode, 'off');
 
       // Unspecified fields keep their values.
       final RoutingRule other = rule.copyWith(name: 'renamed');
@@ -399,6 +449,7 @@ void main() {
       expect(other.network, rule.network);
       expect(other.protocol, rule.protocol);
       expect(other.packages, rule.packages);
+      expect(other.warpMode, rule.warpMode);
     });
 
     test('structural equality and hash', () {
@@ -416,6 +467,22 @@ void main() {
       expect(a.hashCode, b.hashCode);
       expect(a, isNot(a.copyWith(action: 'block')));
       expect(a, isNot(a.copyWith(enabled: false)));
+    });
+
+    test('warpMode participates in equality and hash', () {
+      expect(
+        const RoutingRule(warpMode: 'off'),
+        const RoutingRule(warpMode: 'off'),
+      );
+      expect(
+        const RoutingRule(warpMode: 'off').hashCode,
+        const RoutingRule(warpMode: 'off').hashCode,
+      );
+      expect(
+        const RoutingRule(warpMode: 'off'),
+        isNot(const RoutingRule(warpMode: 'on')),
+      );
+      expect(const RoutingRule(warpMode: 'off'), isNot(const RoutingRule()));
     });
   });
 

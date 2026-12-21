@@ -13,7 +13,9 @@
 //   direct/reject rules and selector membership, no double-wrapping of
 //   existing warp/masque/direct finals, idempotence and tag collision
 //   handling, cache_file custom key survival, and invalid-shape
-//   pass-through.
+//   pass-through; the per-rule opt-out block (routingRules with warpMode
+//   'off', built via ensureUserRouteRules) is covered in the
+//   "ensureWarpConfig - per-rule opt-out (routingRules)" group.
 //
 // Pure Dart tests: no network, no engine.
 import 'dart:convert';
@@ -21,6 +23,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/config_merge.dart';
+import 'package:ghost_proxy/backend/routing_rule.dart';
 
 /// Decodes [json0] so tests can assert on the structure.
 Map<String, Object?> _decode(String json0) =>
@@ -631,6 +634,250 @@ void main() {
       final List<Object?> rules = route['rules']! as List<Object?>;
       expect((rules[0]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
       expect((rules[1]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+    });
+  });
+
+  group('ensureWarpConfig - per-rule opt-out (routingRules)', () {
+    /// A config as the connect merge produces BEFORE the WARP step: a
+    /// selector `proxy` plus `direct` outbound, an existing dns rule,
+    /// final -> direct.
+    const String sharedTargetConfig =
+        '{"inbounds":[{"type":"mixed","tag":"mixed-in"}],'
+        '"outbounds":['
+        '{"type":"selector","tag":"proxy","outbounds":["direct"]},'
+        '{"type":"direct","tag":"direct"}],'
+        '"route":{"rules":[{"protocol":"dns","outbound":"dns-out"}],'
+        '"final":"direct"}}';
+
+    /// Enabled rules sharing ONE proxy target across all three WARP
+    /// modes: off / default / on.
+    const List<RoutingRule> mixedWarpRules = <RoutingRule>[
+      RoutingRule(
+        name: 'off rule',
+        domains: <String>['off.example'],
+        warpMode: 'off',
+      ),
+      RoutingRule(name: 'default rule', domains: <String>['default.example']),
+      RoutingRule(
+        name: 'on rule',
+        domains: <String>['on.example'],
+        warpMode: 'on',
+      ),
+    ];
+
+    test('mixed off/default/on sharing proxy with final direct: only the '
+        'non-off rules wrap, final stays direct', () {
+      final String merged = ensureUserRouteRules(
+        sharedTargetConfig,
+        mixedWarpRules,
+      );
+      final String result = ensureWarpConfig(
+        merged,
+        warp: _wgEnabled,
+        routingRules: mixedWarpRules,
+      );
+
+      // Exactly ONE wrapper (for the shared `proxy` target); the off rule
+      // keeps its raw outbound and final direct is untouched.
+      expect(_endpointsOf(result), hasLength(1));
+      final Map<String, Object?> endpoint = _endpointsOf(result).single;
+      expect(endpoint['tag'], 'ghost-warp-g3-wireguard-0');
+      expect(endpoint['detour'], 'proxy');
+
+      final Map<String, Object?> route =
+          _decode(result)['route']! as Map<String, Object?>;
+      expect(route['final'], 'direct');
+      final List<Object?> rules = route['rules']! as List<Object?>;
+      // [off(raw), default(wrapped), on(wrapped), dns]
+      expect(rules, hasLength(4));
+      expect(rules[0], <String, Object?>{
+        'domain_suffix': <Object?>['off.example'],
+        'outbound': 'proxy',
+      });
+      expect(rules[1], <String, Object?>{
+        'domain_suffix': <Object?>['default.example'],
+        'outbound': 'ghost-warp-g3-wireguard-0',
+      });
+      expect(rules[2], <String, Object?>{
+        'domain_suffix': <Object?>['on.example'],
+        'outbound': 'ghost-warp-g3-wireguard-0',
+      });
+      expect(rules[3], <String, Object?>{
+        'protocol': 'dns',
+        'outbound': 'dns-out',
+      });
+
+      // Second run with the SAME routingRules is byte-identical: the
+      // block is still located (the wrapper tags match once the outbound
+      // keys are dropped) and nothing new wraps.
+      expect(
+        ensureWarpConfig(
+          result,
+          warp: _wgEnabled,
+          routingRules: mixedWarpRules,
+        ),
+        result,
+      );
+    });
+
+    test('sniff + dns-hijack entries ABOVE the block need no offset', () {
+      final String merged = ensureUserRouteRules(
+        sharedTargetConfig,
+        mixedWarpRules,
+      );
+      final String shaped = ensureSniffRule(
+        ensureDnsHijack(merged, dnsHijack: true),
+        sniff: true,
+      );
+      final String result = ensureWarpConfig(
+        shaped,
+        warp: _wgEnabled,
+        routingRules: mixedWarpRules,
+      );
+
+      final List<Object?> rules =
+          (_decode(result)['route']! as Map)['rules']! as List<Object?>;
+      // [sniff, hijack, off(raw), default(wrapped), on(wrapped), dns]
+      expect(rules, hasLength(6));
+      expect(rules[0], <String, Object?>{'action': 'sniff'});
+      expect(rules[1], <String, Object?>{
+        'protocol': 'dns',
+        'action': 'hijack-dns',
+      });
+      expect((rules[2]! as Map)['outbound'], 'proxy');
+      expect((rules[3]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+      expect((rules[4]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+      expect(_endpointsOf(result), hasLength(1));
+    });
+
+    test('an OFF-only proxy target with final direct produces NO wrapper '
+        'and no orphan', () {
+      const List<RoutingRule> offRules = <RoutingRule>[
+        RoutingRule(
+          name: 'kept raw',
+          domains: <String>['off.example'],
+          warpMode: 'off',
+        ),
+      ];
+      final String merged = ensureUserRouteRules(sharedTargetConfig, offRules);
+      final String result = ensureWarpConfig(
+        merged,
+        warp: _wgEnabled,
+        routingRules: offRules,
+      );
+
+      // Byte-identical: `proxy` is referenced only by the excluded rule,
+      // so it gains no wrapper at all (no orphan endpoint/outbound) and
+      // no cache flag is written.
+      expect(result, merged);
+      expect(_decode(result).containsKey('endpoints'), isFalse);
+      expect(_outboundsOf(result), _outboundsOf(merged));
+      expect(_decode(result).containsKey('experimental'), isFalse);
+    });
+
+    test('global WARP off leaves warpMode-on rules verbatim', () {
+      const List<RoutingRule> onRules = <RoutingRule>[
+        RoutingRule(
+          name: 'on rule',
+          domains: <String>['on.example'],
+          warpMode: 'on',
+        ),
+      ];
+      final String merged = ensureUserRouteRules(sharedTargetConfig, onRules);
+      // The per-rule value alone never triggers wrapping.
+      expect(
+        ensureWarpConfig(
+          merged,
+          warp: const WarpSettings(),
+          routingRules: onRules,
+        ),
+        merged,
+      );
+      // ...neither does enabled-without-configured nor vice versa.
+      expect(
+        ensureWarpConfig(
+          merged,
+          warp: const WarpSettings(enabled: true),
+          routingRules: onRules,
+        ),
+        merged,
+      );
+      expect(
+        ensureWarpConfig(
+          merged,
+          warp: const WarpSettings(configured: true),
+          routingRules: onRules,
+        ),
+        merged,
+      );
+    });
+
+    test('without routingRules the historical behavior wraps every rule '
+        '(including off ones)', () {
+      final String merged = ensureUserRouteRules(
+        sharedTargetConfig,
+        mixedWarpRules,
+      );
+      final String legacy = ensureWarpConfig(merged, warp: _wgEnabled);
+      final List<Object?> rules =
+          (_decode(legacy)['route']! as Map)['rules']! as List<Object?>;
+      expect(rules, hasLength(4));
+      expect((rules[0]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+      expect((rules[1]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+      expect((rules[2]! as Map)['outbound'], 'ghost-warp-g3-wireguard-0');
+      expect((_decode(legacy)['route']! as Map)['final'], 'direct');
+      expect(_endpointsOf(legacy), hasLength(1));
+    });
+
+    test('a disabled off-mode rule is not excluded (it was never emitted '
+        'into the block)', () {
+      const List<RoutingRule> disabledOff = <RoutingRule>[
+        RoutingRule(
+          enabled: false,
+          name: 'disabled off',
+          domains: <String>['disabled.example'],
+          warpMode: 'off',
+        ),
+        RoutingRule(
+          name: 'on rule',
+          domains: <String>['on.example'],
+          warpMode: 'on',
+        ),
+      ];
+      final String merged = ensureUserRouteRules(
+        sharedTargetConfig,
+        disabledOff,
+      );
+      final String result = ensureWarpConfig(
+        merged,
+        warp: _wgEnabled,
+        routingRules: disabledOff,
+      );
+      // Only the enabled 'on' rule was emitted into the block; it wraps.
+      final List<Object?> rules =
+          (_decode(result)['route']! as Map)['rules']! as List<Object?>;
+      expect(rules, hasLength(2));
+      expect(rules[0], <String, Object?>{
+        'domain_suffix': <Object?>['on.example'],
+        'outbound': 'ghost-warp-g3-wireguard-0',
+      });
+      expect(_endpointsOf(result), hasLength(1));
+    });
+
+    test('rules never emitted into the config exclude nothing', () {
+      final String result = ensureWarpConfig(
+        sharedTargetConfig,
+        warp: _wgEnabled,
+        routingRules: mixedWarpRules,
+      );
+      final Map<String, Object?> route =
+          _decode(result)['route']! as Map<String, Object?>;
+      // Block absent: no exclusions, but there was nothing to wrap anyway
+      // (dns-out is unknown, final direct is a skipped type).
+      expect(route['rules'], hasLength(1));
+      expect(route['final'], 'direct');
+      expect(_decode(result).containsKey('endpoints'), isFalse);
+      expect(_decode(result).containsKey('experimental'), isFalse);
     });
   });
 
