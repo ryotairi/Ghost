@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
+import 'package:ghost_proxy/backend/update_checker.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
 import 'package:ghost_proxy/controllers/logs_controller.dart';
 import 'package:ghost_proxy/controllers/profiles_controller.dart';
@@ -50,6 +51,15 @@ List<SingleChildWidget> buildProviders(SharedPreferences preferences) {
   ];
 }
 
+/// A no-network update checker: the shell must never reach the real Forgejo
+/// API during tests.
+AppUpdateChecker buildNoUpdateChecker() {
+  return AppUpdateChecker(
+    resolveVersion: () async => '1.0.0',
+    loadRelease: ({LocalInbound? proxy}) async => null,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -63,7 +73,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: buildProviders(preferences),
-        child: const GhostApp(),
+        child: GhostApp(updateChecker: buildNoUpdateChecker()),
       ),
     );
     await tester.pump(const Duration(seconds: 3));

@@ -242,6 +242,10 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get profilesRemoteRawUnsupported =>
+      'Удалённая подписка должна содержать поддерживаемый прокси. Полные конфиги sing-box можно импортировать только вручную.';
+
+  @override
   String profilesFetchFailed(String error) {
     return 'Ошибка загрузки: $error';
   }
@@ -405,6 +409,18 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get serverSelectionEmptyHint =>
       'Добавьте конфигурацию или подписку на странице «Профили».';
+
+  @override
+  String get serverSortTooltip => 'Сортировка серверов';
+
+  @override
+  String get serverSortOrigin => 'Порядок провайдера';
+
+  @override
+  String get serverSortPing => 'По пингу';
+
+  @override
+  String get serverSortName => 'По названию';
 
   @override
   String get serverSelectionUngrouped => 'Без группы';
@@ -746,6 +762,33 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get settingsAboutLegalese => 'GUI-клиент для sing-box.';
+
+  @override
+  String get settingsCheckUpdates => 'Проверить обновления';
+
+  @override
+  String get settingsAutomaticUpdates => 'Автоматическая проверка обновлений';
+
+  @override
+  String get settingsAutomaticUpdatesSubtitle =>
+      'Проверять релизы Ghost при запуске';
+
+  @override
+  String get updateAvailableTitle => 'Доступно обновление';
+
+  @override
+  String updateAvailableBody(String latest, String current) {
+    return 'Доступна версия Ghost $latest. Установлена версия: $current.';
+  }
+
+  @override
+  String get updateDownload => 'Скачать';
+
+  @override
+  String get updateCheckLatest => 'У вас последняя версия';
+
+  @override
+  String get updateCheckFailed => 'Не удалось проверить обновления';
 
   @override
   String get settingsBackendTitle => 'Бэкенд';

@@ -9,9 +9,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../backend/app_links.dart';
 import '../backend/app_settings.dart';
+import '../backend/update_checker.dart';
 import '../backend/url_opener.dart';
+import '../controllers/connection_controller.dart';
 import '../controllers/settings_controller.dart';
 import '../theme.dart';
+import 'app_update_dialog.dart';
 import 'connections_page.dart';
 import 'logs_page.dart';
 import 'settings_apps_tab.dart';
@@ -29,12 +32,20 @@ import 'settings_section.dart';
 /// A centered footer link to the app's Telegram channel
 /// ([ghostTelegramUrl]) is pinned below the menu list.
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.urlOpener = defaultUrlOpener});
+  const SettingsPage({
+    super.key,
+    this.urlOpener = defaultUrlOpener,
+    this.updateChecker = const AppUpdateChecker(),
+  });
 
   /// Opens the Telegram channel link through the platform
   /// ([defaultUrlOpener]); on a `false` hand-off the failure is reported
   /// with a snackbar. Injectable in tests.
   final UrlOpener urlOpener;
+
+  /// Runs the manual "Check for updates" request (and its tunnel-proxied
+  /// retry); injectable in tests so no real network occurs.
+  final AppUpdateChecker updateChecker;
 
   /// Opens [ghostTelegramUrl] through [urlOpener]; a `false` hand-off (the
   /// opener never throws) is reported with a snackbar (same shape as the
@@ -101,6 +112,10 @@ class SettingsPage extends StatelessWidget {
                   page: const LogsPage(),
                 ),
                 const Divider(height: 1),
+                _CheckUpdatesTile(
+                  updateChecker: updateChecker,
+                  urlOpener: urlOpener,
+                ),
                 ListTile(
                   leading: const Icon(Icons.info_outline),
                   title: Text(context.l10n.settingsAboutThisApp),
@@ -150,6 +165,105 @@ class _SettingsEntry extends StatelessWidget {
           MaterialPageRoute<void>(builder: (BuildContext context) => page),
         );
       },
+    );
+  }
+}
+
+/// Root-menu row for a manual update check. A small stateful entry so
+/// repeated taps are disabled while the request is in flight. The
+/// [SettingsController] and [ConnectionController] are read ONLY when
+/// tapped: not every settings test host provides the latter.
+class _CheckUpdatesTile extends StatefulWidget {
+  const _CheckUpdatesTile({
+    required this.updateChecker,
+    required this.urlOpener,
+  });
+
+  final AppUpdateChecker updateChecker;
+  final UrlOpener urlOpener;
+
+  @override
+  State<_CheckUpdatesTile> createState() => _CheckUpdatesTileState();
+}
+
+class _CheckUpdatesTileState extends State<_CheckUpdatesTile> {
+  bool _checking = false;
+
+  /// Manual algorithm: direct check first; only a direct FAILURE retries
+  /// through the running tunnel's enabled HTTP-capable inbound. Updates open
+  /// the shared dialog regardless of the automatic preference; a successful
+  /// no-update result shows the "latest version" snackbar, while a failed
+  /// direct request without a usable fallback (or a failed proxy retry)
+  /// shows the failure snackbar. Manual errors are never silent.
+  Future<void> _check() async {
+    if (_checking) {
+      return;
+    }
+    final SettingsController settings = context.read<SettingsController>();
+    final ConnectionController connection = context
+        .read<ConnectionController>();
+    final AppLocalizations l10n = context.l10n;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _checking = true;
+    });
+
+    AppUpdate? update;
+    bool failed = false;
+    try {
+      update = await widget.updateChecker.check();
+    } catch (_) {
+      final LocalInbound? proxy = updateProxyInbound(
+        settings.settings.localInbounds,
+      );
+      if (connection.status == ConnectionStatus.connected &&
+          connection.client != null &&
+          proxy != null) {
+        try {
+          update = await widget.updateChecker.check(proxy: proxy);
+        } catch (_) {
+          failed = true;
+        }
+      } else {
+        // No connected tunnel / usable inbound: the direct failure is final.
+        failed = true;
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _checking = false;
+    });
+    if (update != null) {
+      await showAppUpdateDialog(context, update, urlOpener: widget.urlOpener);
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            failed ? l10n.updateCheckFailed : l10n.updateCheckLatest,
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.system_update_alt_outlined),
+      title: Text(context.l10n.settingsCheckUpdates),
+      trailing: _checking
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      enabled: !_checking,
+      onTap: _checking ? null : _check,
     );
   }
 }
@@ -309,6 +423,15 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     final SettingsController controller = context.read<SettingsController>();
     final AppSettings current = controller.settings;
     await controller.update(current.copyWith(dnsHijack: value));
+  }
+
+  /// Persists the automatic update check switch immediately through the
+  /// settings controller. It gates the startup check only; the manual row on
+  /// the root settings menu always works.
+  Future<void> _saveCheckForUpdates(bool value) async {
+    final SettingsController controller = context.read<SettingsController>();
+    final AppSettings current = controller.settings;
+    await controller.update(current.copyWith(checkForUpdates: value));
   }
 
   /// The stack behavior shown as each dropdown item's subtitle; the
@@ -735,6 +858,13 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             });
             _saveConnectionSettings();
           },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(context.l10n.settingsAutomaticUpdates),
+          subtitle: Text(context.l10n.settingsAutomaticUpdatesSubtitle),
+          value: controller.settings.checkForUpdates,
+          onChanged: _saveCheckForUpdates,
         ),
         const SizedBox(height: 24),
         SettingsSection(

@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../backend/app_settings.dart';
 import '../backend/clash_api_client.dart';
 import '../backend/config_merge.dart';
+import '../backend/profile_config_trust.dart';
 import '../backend/profile_store.dart';
 import '../backend/server_selection.dart';
 import '../backend/singbox_process.dart';
@@ -1015,7 +1016,7 @@ class ConnectionController extends ChangeNotifier {
     ) = injectRouteProfileOutbounds(
       normalizeInbounds(
         ensureSelectedServer(
-          mergeClashApiIntoConfig(profile.rawConfig),
+          mergeClashApiIntoConfig(trustedConfigForConnection(profile)),
           selectedServer: profile.selectedServer,
         ),
         inbounds: appSettings.localInbounds,
@@ -1087,7 +1088,7 @@ class ConnectionController extends ChangeNotifier {
       normalizeInbounds(
         ensureXhttpPadding(
           ensureSelectedServer(
-            mergeClashApiIntoConfig(profile.rawConfig),
+            mergeClashApiIntoConfig(trustedConfigForConnection(profile)),
             selectedServer: profile.selectedServer,
           ),
         ),

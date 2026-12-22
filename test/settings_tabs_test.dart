@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Widget tests for the settings menu and its subpages: the menu lists six
-// entries and pushes each as a full-screen page, the split-tunneling mode +
+// destination entries plus the manual update row, and pushes each entry as a
+// full-screen page, the split-tunneling mode +
 // package list persist through SettingsController (mode toggle; manual
 // package entry through the picker's "Enter package ID manually" path, which
 // is the only source of apps off Android - listInstalledApps resolves to []
@@ -133,7 +134,7 @@ void main() {
     expect(find.text('Connections'), findsOneWidget);
     expect(find.text('Logs'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
-    expect(find.byType(ListTile), findsNWidgets(7));
+    expect(find.byType(ListTile), findsNWidgets(8));
     expect(find.byIcon(Icons.chevron_right), findsNWidgets(6));
 
     // General subpage contains settings only; About moved to the root menu.

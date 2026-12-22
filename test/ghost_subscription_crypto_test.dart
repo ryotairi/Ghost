@@ -47,6 +47,35 @@ const kNodeCrossLanguageVector = <String, String>{
 
 Uint8List _utf8(String text) => Uint8List.fromList(utf8.encode(text));
 
+/// Builds a deterministic, cryptographically valid FORGED sealed box - the
+/// exact shape an attacker can produce WITHOUT the recipient private key.
+/// A 32-byte all-zero (RFC 7748 low-order) ephemeral public key makes the
+/// X25519 shared secret the all-zero string for EVERY recipient private
+/// key, so the attacker can derive the same HKDF-SHA256 key and seal any
+/// plaintext. The nonce is fixed for determinism; only the all-zero
+/// shared-secret guard in [openGhostBox] rejects this box.
+Future<Uint8List> forgeAllZeroSharedSecretGhostBox(List<int> plaintext) async {
+  final SecretKey key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32)
+      .deriveKey(
+        // The all-zero X25519 output the recipient computes too.
+        secretKey: SecretKey(List<int>.filled(32, 0)),
+        nonce: const <int>[],
+        info: utf8.encode(ghostSubscriptionHkdfInfo),
+      );
+  final SecretBox box = await Chacha20.poly1305Aead().encrypt(
+    plaintext,
+    secretKey: key,
+    nonce: Uint8List.fromList(List<int>.generate(12, (int index) => index)),
+    aad: const <int>[],
+  );
+  return Uint8List.fromList(<int>[
+    ...Uint8List(32), // all-zero low-order ephemeral public key
+    ...box.nonce,
+    ...box.cipherText,
+    ...box.mac.bytes,
+  ]);
+}
+
 void main() {
   group('production key', () {
     test('the production public key base64 decodes to exactly 32 bytes', () {
@@ -275,6 +304,43 @@ void main() {
       await expectLater(
         openGhostBoxHex('0' * 121, pair.keyPair),
         throwsFormatException,
+      );
+    });
+  });
+
+  group('degenerate shared secret (forgery) rejection', () {
+    test('an all-zero X25519 shared secret is rejected before HKDF', () async {
+      final GhostRequestKeyPair pair = await generateGhostRequestKeyPair();
+      // Premise: the recipient derives the all-zero shared secret from the
+      // all-zero ephemeral public key, so an attacker derives the same
+      // HKDF key without ever knowing the recipient private key.
+      final SecretKey victimShared = await X25519().sharedSecretKey(
+        keyPair: pair.keyPair,
+        remotePublicKey: importGhostRawPublicKey(Uint8List(32)),
+      );
+      expect(await victimShared.extractBytes(), everyElement(0));
+
+      const String forgedPlaintext = '{"status":200,"body":"forged"}';
+      final Uint8List forged = await forgeAllZeroSharedSecretGhostBox(
+        _utf8(forgedPlaintext),
+      );
+      // Structurally a perfectly valid sealed box (32 + 12 + N + 16).
+      expect(forged, hasLength(44 + forgedPlaintext.length + 16));
+      expect(forged.sublist(0, 32), everyElement(0));
+
+      await expectLater(
+        openGhostBox(forged, pair.keyPair),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.message,
+            'message',
+            contains('all zero'),
+          ),
+        ),
+      );
+      await expectLater(
+        openGhostBoxHex(bytesToLowercaseHex(forged), pair.keyPair),
+        throwsA(isA<FormatException>()),
       );
     });
   });

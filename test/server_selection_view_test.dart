@@ -21,9 +21,11 @@
 // title/hint; a LARGE subscription (hundreds of nodes) virtualizes its rows
 // in a bounded lazy inner list so only the visible window of rows builds,
 // while a small group keeps the plain inline rendering with no inner list;
-// and a `?serverDescription=` tag renders its clean title plus decoded
+// a `?serverDescription=` tag renders its clean title plus decoded
 // description with the protocol flush right (the raw marker/Base64 never
-// leaking into any label).
+// leaking into any label); and each subscription card's sort menu reorders
+// only that subscription's rendered rows (provider order by default, plus
+// display-name and ping modes) without touching a sibling subscription.
 //
 // No network or API calls: the harness never starts the engine, so
 // ConnectionController.client stays null.
@@ -35,6 +37,7 @@ import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/clash_api_client.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/backend/server_selection.dart';
+import 'package:ghost_proxy/backend/server_sorting.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
 import 'package:ghost_proxy/controllers/logs_controller.dart';
 import 'package:ghost_proxy/controllers/profiles_controller.dart';
@@ -65,6 +68,29 @@ const String _ordinaryConfig =
     '{"type":"direct","tag":"direct"},'
     '{"type":"block","tag":"block-out"}],'
     '"route":{"final":"plain-solo"}}';
+
+/// Subscription whose provider order (zeta, alpha, mike) differs from both
+/// its display-name order (alpha, mike, zeta) and its ping order.
+const String _sortableConfig =
+    '{"outbounds":['
+    '{"type":"selector","tag":"proxy","outbounds":["zeta","alpha","mike"]},'
+    '{"type":"vless","tag":"zeta","server":"z.example","port":443},'
+    '{"type":"vless","tag":"alpha","server":"a.example","port":443},'
+    '{"type":"vless","tag":"mike","server":"m.example","port":443},'
+    '{"type":"direct","tag":"direct"}],'
+    '"route":{"final":"proxy"}}';
+
+/// Sibling subscription with DISTINCT tags and the same provider-vs-name
+/// mismatch, so an unrelated subscription's rendered order stays
+/// independently assertable.
+const String _sortableConfigOther =
+    '{"outbounds":['
+    '{"type":"selector","tag":"proxy","outbounds":["zulu2","alpha2","mike2"]},'
+    '{"type":"vless","tag":"zulu2","server":"z2.example","port":443},'
+    '{"type":"vless","tag":"alpha2","server":"a2.example","port":443},'
+    '{"type":"vless","tag":"mike2","server":"m2.example","port":443},'
+    '{"type":"direct","tag":"direct"}],'
+    '"route":{"final":"proxy"}}';
 
 /// A subscription server whose RAW tag carries the display marker plus a
 /// Base64 (UTF-8) description payload: what a decorated tag looks like.
@@ -825,6 +851,166 @@ void main() {
       expect(find.text('subs-beta'), findsOneWidget);
       // The expansion fired nothing extra.
       expect(updated, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'per-subscription sort menu reorders only its own rows by display name',
+    (WidgetTester tester) async {
+      await store.saveProfiles(<Profile>[
+        Profile(
+          id: 'sub-1',
+          name: 'NetSub',
+          remoteUrl: 'https://example.com/sub.json',
+          rawConfig: _sortableConfig,
+          updatedAt: DateTime(2026, 1, 1),
+        ),
+        Profile(
+          id: 'sub-2',
+          name: 'OtherSub',
+          remoteUrl: 'https://example.com/sub2.json',
+          rawConfig: _sortableConfigOther,
+          updatedAt: DateTime(2026, 1, 2),
+        ),
+        Profile(
+          id: 'plain-1',
+          name: 'Local config',
+          rawConfig: _ordinaryConfig,
+          updatedAt: DateTime(2026, 1, 3),
+        ),
+      ]);
+      profiles = ProfilesController(store: store);
+      await profiles.load();
+      await pumpBareView(tester);
+
+      // Both subscriptions start collapsed; expand each one.
+      await tester.tap(find.text('NetSub'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OtherSub'));
+      await tester.pumpAndSettle();
+
+      void expectRenderedOrder(String first, String second, String third) {
+        final double firstY = tester.getTopLeft(find.text(first)).dy;
+        final double secondY = tester.getTopLeft(find.text(second)).dy;
+        final double thirdY = tester.getTopLeft(find.text(third)).dy;
+        expect(firstY, lessThan(secondY));
+        expect(secondY, lessThan(thirdY));
+      }
+
+      // Default origin mode renders provider order on both subscriptions.
+      expectRenderedOrder('zeta', 'alpha', 'mike');
+      expectRenderedOrder('zulu2', 'alpha2', 'mike2');
+
+      // The sort menu exists once per subscription card - never on the
+      // Ungrouped card.
+      expect(find.byTooltip('Sort servers'), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey<String>('subscription-sort-sub-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('subscription-sort-plain-1')),
+        findsNothing,
+      );
+
+      final Finder sortButton = find.byKey(
+        const ValueKey<String>('subscription-sort-sub-1'),
+      );
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+
+      // Three entries, provider order checked by default.
+      expect(find.text('Provider order'), findsOneWidget);
+      expect(find.text('By ping'), findsOneWidget);
+      expect(find.text('By name'), findsOneWidget);
+      ServerSortMode checkedMode() {
+        return tester
+            .widget<CheckedPopupMenuItem<ServerSortMode>>(
+              find.byWidgetPredicate(
+                (Widget widget) =>
+                    widget is CheckedPopupMenuItem<ServerSortMode> &&
+                    widget.checked,
+              ),
+            )
+            .value!;
+      }
+
+      expect(checkedMode(), ServerSortMode.origin);
+
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<ServerSortMode>, 'By name'),
+      );
+      await tester.pumpAndSettle();
+
+      // sub-1's rows follow display-name order; the sibling subscription
+      // keeps provider order.
+      expectRenderedOrder('alpha', 'mike', 'zeta');
+      expectRenderedOrder('zulu2', 'alpha2', 'mike2');
+
+      // The menu reopens with the selected mode marked, and switching back
+      // restores provider order.
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+      expect(checkedMode(), ServerSortMode.name);
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<ServerSortMode>,
+          'Provider order',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expectRenderedOrder('zeta', 'alpha', 'mike');
+    },
+  );
+
+  testWidgets(
+    'per-subscription ping sort moves measured rows first and keeps unmeasured ones after them',
+    (WidgetTester tester) async {
+      await store.saveProfiles(<Profile>[
+        Profile(
+          id: 'sub-1',
+          name: 'NetSub',
+          remoteUrl: 'https://example.com/sub.json',
+          rawConfig: _sortableConfig,
+          updatedAt: DateTime(2026, 1, 1),
+        ),
+      ]);
+      profiles = ProfilesController(store: store);
+      await profiles.load();
+      await pumpBareView(
+        tester,
+        delayResults: <String, DelayResult>{
+          'zeta': const DelayResult(success: true, delayMs: 400),
+          'alpha': const DelayResult(success: true, delayMs: 25),
+          'mike': const DelayResult(success: true, delayMs: 100),
+        },
+      );
+
+      await tester.tap(find.text('NetSub'));
+      await tester.pumpAndSettle();
+
+      void expectRenderedOrder(String first, String second, String third) {
+        final double firstY = tester.getTopLeft(find.text(first)).dy;
+        final double secondY = tester.getTopLeft(find.text(second)).dy;
+        final double thirdY = tester.getTopLeft(find.text(third)).dy;
+        expect(firstY, lessThan(secondY));
+        expect(secondY, lessThan(thirdY));
+      }
+
+      // Measurements alone never reorder: origin stays the default.
+      expectRenderedOrder('zeta', 'alpha', 'mike');
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('subscription-sort-sub-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<ServerSortMode>, 'By ping'),
+      );
+      await tester.pumpAndSettle();
+
+      // Fastest first: alpha (25), mike (100), zeta (400).
+      expectRenderedOrder('alpha', 'mike', 'zeta');
     },
   );
 }

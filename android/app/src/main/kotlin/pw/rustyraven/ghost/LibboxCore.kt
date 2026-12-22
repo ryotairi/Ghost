@@ -163,10 +163,10 @@ object LibboxCore {
 
     /**
      * Sample cap for successful `VpnService.protect(fd)` debug lines per
-     * session: only the first N successes are published (protect failures
-     * are NEVER sampled - a false/throwing protect means that dial is routed
-     * into the tun and every one of those must stay visible). Reset in
-     * [stop].
+     * session: only the first N successes are published. Failures are NEVER
+     * sampled and are never swallowed either - a false/throwing protect is
+     * logged and turned into a [LibboxError] so that dial is aborted instead
+     * of leaking an unprotected socket. Reset in [stop].
      */
     private const val PROTECT_OK_DEBUG_LINES = 10
 
@@ -217,6 +217,30 @@ object LibboxCore {
     private var setupDone = false
 
     private val serviceRef = AtomicReference<Any?>(null)
+
+    /**
+     * Command server of the CURRENT start while it is still being built,
+     * cleared once it is published into [serviceRef] or discarded. Tracked
+     * immediately after construction so [stop] can close a start blocked in
+     * `CommandServer.start()`/`startOrReloadService()` without waiting for
+     * [startLock]. The handoff with [serviceRef] happens under [stateLock].
+     */
+    private val startingServiceRef = AtomicReference<Any?>(null)
+
+    /**
+     * Serializes START operations for the whole start, so a fresh start
+     * waits for a cancelled older start to finish closing its local server.
+     * [stop] deliberately never takes this lock: it must be able to
+     * cancel/close promptly while a start is blocked in a libbox call.
+     */
+    private val startLock = Any()
+
+    /**
+     * Makes the [startingServiceRef]/[serviceRef] handoff between [start]
+     * and [stop] atomic: a server is either still local to the start, or
+     * published, and never both/neither while stop detaches.
+     */
+    private val stateLock = Any()
 
     /**
      * Real ConnectivityManager-based default interface monitor of the
@@ -357,6 +381,10 @@ object LibboxCore {
      *   Setup runs once per process, so only the first start in this
      *   process observes it. The log sink does not depend on it: the gRPC
      *   subscription streams leveled entries regardless.
+     * @param isCancelled polled at entry and around every blocking stage. A
+     *   true answer aborts this start with [StartCancelled] after closing
+     *   only its local half-started server; the caller's session check turns
+     *   that into a silent no-op instead of an error/connected status.
      * @throws LibboxError with a human-readable message on any failure.
      */
     fun start(
@@ -364,13 +392,31 @@ object LibboxCore {
         configJson: String,
         vpnService: TunVpnService,
         debugLog: Boolean = false,
+        isCancelled: () -> Boolean = { false },
     ) {
         val libbox = libboxClass
             ?: throw LibboxError(
                 "libbox AAR not found on the classpath. Build it with "
                     + "tool/build_libbox_android.sh (android/app/libs/libbox.aar)."
             )
+        // Serialize the whole START so a fresh start waits for a cancelled
+        // older start to close its local server. stop() does NOT take this
+        // lock: it must cancel/close promptly while this is blocked.
+        synchronized(startLock) {
+            startLocked(libbox, context, configJson, vpnService, debugLog, isCancelled)
+        }
+    }
 
+    /** Body of [start]; always called while holding [startLock]. */
+    private fun startLocked(
+        libbox: Class<*>,
+        context: Context,
+        configJson: String,
+        vpnService: TunVpnService,
+        debugLog: Boolean,
+        isCancelled: () -> Boolean,
+    ) {
+        checkCancelled(isCancelled)
         // Tear down any previous server first (restart with a warm process);
         // a closed CommandServer cannot be restarted, so always build a new one.
         try {
@@ -378,9 +424,11 @@ object LibboxCore {
         } catch (_: Throwable) {
             // A stale half-closed server must not block the fresh start.
         }
+        checkCancelled(isCancelled)
         var server: Any? = null
         try {
             ensureSetup(context, debugLog)
+            checkCancelled(isCancelled)
             publishLogLine(
                 "[info] (ghost) libbox setup ok " +
                     "(base=${context.filesDir.absolutePath})",
@@ -396,6 +444,7 @@ object LibboxCore {
             interfaceMonitor = DefaultInterfaceMonitor(context) { line ->
                 publishLogLine(line)
             }
+            checkCancelled(isCancelled)
             val platformInterfaceClass = try {
                 Class.forName(PLATFORM_INTERFACE_CLASS)
             } catch (_: Throwable) {
@@ -437,18 +486,38 @@ object LibboxCore {
                 "libbox entry point newCommandServer(CommandServerHandler, PlatformInterface) " +
                     "not found"
             )
-            server = newCommandServer.invoke(null, handlerProxy, platformProxy)
+            val startedServer = newCommandServer.invoke(null, handlerProxy, platformProxy)
+                ?: throw LibboxError("libbox newCommandServer returned null")
+            server = startedServer
+            // Register the local server under [stateLock] together with the
+            // cancellation check: stop either detaches it here (and this
+            // start observes the cancellation and closes only its local
+            // server) or the start registers first and stop finds it through
+            // startingServiceRef. This leaves no untracked/unchecked interval
+            // after construction.
+            val registered = synchronized(stateLock) {
+                if (isCancelled()) {
+                    false
+                } else {
+                    startingServiceRef.set(startedServer)
+                    true
+                }
+            }
+            if (!registered) {
+                throw StartCancelled()
+            }
 
             // --- CommandServer.start(): opens the command listener (unix
             // --- socket under basePath).
-            val startServer = server.javaClass.methods.firstOrNull { method ->
+            val startServer = startedServer.javaClass.methods.firstOrNull { method ->
                 method.name == "start" && method.parameterTypes.isEmpty()
             } ?: throw LibboxError("libbox CommandServer.start() not found")
             try {
-                startServer.invoke(server)
+                startServer.invoke(startedServer)
             } catch (error: InvocationTargetException) {
                 throw LibboxError("libbox command server start failed: ${error.cause ?: error}")
             }
+            checkCancelled(isCancelled)
             publishLogLine("[info] (ghost) command server started")
 
             publishLogLine(
@@ -458,19 +527,38 @@ object LibboxCore {
 
             // --- CommandServer.startOrReloadService(config, overrides) builds
             // --- and starts the box synchronously and returns startup errors.
-            val startService = server.javaClass.methods.firstOrNull { method ->
+            val startService = startedServer.javaClass.methods.firstOrNull { method ->
                 method.name == "startOrReloadService" && method.parameterTypes.size == 2
             } ?: throw LibboxError(
                 "libbox CommandServer.startOrReloadService(String, OverrideOptions) not found"
             )
+            checkCancelled(isCancelled)
             try {
-                startService.invoke(server, configJson, overrideOptions)
+                startService.invoke(startedServer, configJson, overrideOptions)
             } catch (error: InvocationTargetException) {
                 throw LibboxError("libbox start failed: ${error.cause ?: error}")
             }
+            checkCancelled(isCancelled)
             publishLogLine("[info] (ghost) service started")
 
-            serviceRef.set(server)
+            // Publish under [stateLock] together with the final cancellation
+            // check: stop either detaches the server first (this start sees
+            // the cancellation and never sets serviceRef) or this start
+            // publishes first (stop then finds the server through
+            // serviceRef). No check-then-set window can leave a closed
+            // server published.
+            val published = synchronized(stateLock) {
+                if (isCancelled()) {
+                    false
+                } else {
+                    serviceRef.set(startedServer)
+                    startingServiceRef.compareAndSet(startedServer, null)
+                    true
+                }
+            }
+            if (!published) {
+                throw StartCancelled()
+            }
 
             // --- Log subscription: a CommandClient over the same unix
             // --- socket replays the server's log ring and streams new
@@ -478,26 +566,47 @@ object LibboxCore {
             // --- box is up: the gRPC log handler (SubscribeLog +
             // --- GetDefaultLogLevel) needs a started instance, and a
             // --- premature subscribe kills the stream for good.
+            checkCancelled(isCancelled)
             publishLogLine("[info] (ghost) attaching log stream...")
-            if (attachLogClient(server, libbox)) {
+            if (!isCancelled() && attachLogClient(startedServer, libbox)) {
+                if (isCancelled()) {
+                    // The session was superseded while the stream connected:
+                    // never leave a live log client behind for a cancelled
+                    // start (stop may already have detached/short-circuited).
+                    throw StartCancelled()
+                }
                 publishLogLine(
                     "[info] (ghost) log stream attached " +
                         "(ring replay up to $LIBBOX_LOG_RING_LINES lines)",
                 )
+            } else if (isCancelled()) {
+                throw StartCancelled()
             }
+        } catch (error: StartCancelled) {
+            // Cancellation closes only this start's local server; a newer
+            // session's engine/refs are never touched.
+            discardServer(server)
+            publishLogLine("[debug] (ghost) start cancelled")
+            throw error
         } catch (error: LibboxError) {
             // Never leak a half-started command server (grpc goroutines, socket).
-            closeQuietly(server)
+            discardServer(server)
             publishLogLine("[error] (ghost) start failed: ${error.message ?: error}")
             throw error
         } catch (error: InvocationTargetException) {
-            closeQuietly(server)
+            discardServer(server)
             publishLogLine("[error] (ghost) start failed: ${error.cause ?: error}")
             throw LibboxError("libbox start failed: ${error.cause ?: error}")
         } catch (error: Throwable) {
-            closeQuietly(server)
+            discardServer(server)
             publishLogLine("[error] (ghost) start failed: $error")
             throw LibboxError("libbox start failed: $error")
+        } finally {
+            if (server != null) {
+                // compareAndSet so this start can never clear a marker that
+                // belongs to another (newer) start.
+                startingServiceRef.compareAndSet(server, null)
+            }
         }
     }
 
@@ -512,10 +621,42 @@ object LibboxCore {
         // Restart the sampled protect() success lines for the next session
         // (the always-on failure lines are unaffected).
         protectOkCount.set(0)
-        // Detach the log pump first: closing the server below breaks its
+        // Detach the log pump first: closing the servers below breaks its
         // gRPC stream, which Go's handleLogStream reports via the handler's
         // disconnected() - swallowed by [logClientActive] being false. The
         // streamed history itself lives on in the ring for the next start.
+        detachLogClientQuietly()
+        // Tear the default-interface monitor down before the servers: this
+        // explicit close is the reliable one (it also fires on the
+        // half-started path above, where Go never gets to call
+        // closeDefaultInterfaceMonitor through the handler); any later
+        // Go-side close then finds no monitor and stays a harmless no-op.
+        interfaceMonitor?.close()
+        interfaceMonitor = null
+        // Atomically detach BOTH the in-construction server and the
+        // published one: a start publishing concurrently with this stop
+        // either lands in serviceRef before the getAndSet (and is closed
+        // below) or observes cancellation and never publishes.
+        var starting: Any? = null
+        var running: Any? = null
+        synchronized(stateLock) {
+            starting = startingServiceRef.getAndSet(null)
+            running = serviceRef.getAndSet(null)
+        }
+        // Close both, keeping only the FIRST failure so one broken server
+        // can never prevent the other from being torn down.
+        var failure: Throwable? = null
+        if (starting != null) {
+            failure = closeServer(starting, failure)
+        }
+        if (running != null && running !== starting) {
+            failure = closeServer(running, failure)
+        }
+        failure?.let { throw LibboxError("libbox stop failed: $it") }
+    }
+
+    /** Disconnects the log pump without touching the box/server refs. */
+    private fun detachLogClientQuietly() {
         logClientActive = false
         val logPipe = logClient
         logClient = null
@@ -528,23 +669,27 @@ object LibboxCore {
                 // Teardown continues without the log pipe.
             }
         }
-        // Tear the default-interface monitor down before the server: this
-        // explicit close is the reliable one (it also fires on the
-        // half-started path above, where Go never gets to call
-        // closeDefaultInterfaceMonitor through the handler); any later
-        // Go-side close then finds no monitor and stays a harmless no-op.
-        interfaceMonitor?.close()
-        interfaceMonitor = null
-        val server = serviceRef.getAndSet(null) ?: return
-        var failure: Throwable? = null
+    }
+
+    /**
+     * Closes both service surfaces of one command server, returning the
+     * first failure encountered (or [failure] when this server was clean).
+     * Both closes always run, even when the first one throws.
+     */
+    private fun closeServer(server: Any, failure: Throwable?): Throwable? {
+        var first = failure
         try {
             // Shuts the box instance down (equivalent of the old close()).
             server.javaClass.methods.firstOrNull { it.name == "closeService" }
                 ?.invoke(server)
         } catch (error: InvocationTargetException) {
-            failure = error.cause ?: error
+            if (first == null) {
+                first = error.cause ?: error
+            }
         } catch (error: Throwable) {
-            failure = error
+            if (first == null) {
+                first = error
+            }
         }
         try {
             // Shuts the command server itself down (listener, grpc, monitors).
@@ -552,11 +697,35 @@ object LibboxCore {
                 method.name == "close" && method.parameterTypes.isEmpty()
             }?.invoke(server)
         } catch (error: Throwable) {
-            if (failure == null) {
-                failure = error
+            if (first == null) {
+                first = error
             }
         }
-        failure?.let { throw LibboxError("libbox stop failed: $it") }
+        return first
+    }
+
+    /** Throws [StartCancelled] as soon as this start's session is superseded. */
+    private fun checkCancelled(isCancelled: () -> Boolean) {
+        if (isCancelled()) {
+            throw StartCancelled()
+        }
+    }
+
+    /**
+     * Clears any refs still pointing at [server] and closes it. Used by the
+     * start catch paths: a cancelled start must never leave a closed server
+     * published in [serviceRef] for a later stop to pick up.
+     */
+    private fun discardServer(server: Any?) {
+        if (server == null) {
+            return
+        }
+        startingServiceRef.compareAndSet(server, null)
+        synchronized(stateLock) {
+            serviceRef.compareAndSet(server, null)
+        }
+        detachLogClientQuietly()
+        closeQuietly(server)
     }
 
     // Setup ------------------------------------------------------------------
@@ -679,41 +848,53 @@ object LibboxCore {
                 // javap: `void autoDetectInterfaceControl(int fd) throws
                 // Exception`. libbox calls this for every outbound socket fd
                 // right before dialing; the Android answer is
-                // `VpnService.protect(fd)` - same as upstream. Failures
-                // (missing protect, invalid/closed fd) are swallowed so the
-                // dial itself never breaks; an unprotected socket then just
-                // loops back into the tun for that dial - hence the failure
-                // lines below are published EVERY time (a false return means
-                // the platform REJECTED the protection and a throw means the
-                // call never landed; each one is that dial looping), while
-                // the success line is sampled to the first
-                // [PROTECT_OK_DEBUG_LINES] per session (counter reset in
-                // [stop]) to keep the ring readable.
+                // `VpnService.protect(fd)` - same as upstream.
+                //
+                // Fail closed: the proxy method is declared `throws
+                // Exception`, so throwing [LibboxError] propagates into Go
+                // and aborts THIS dial. That is strictly better than letting
+                // an unprotected socket escape: such a socket loops back
+                // into the tun and the dial fails anyway, while the thrown
+                // error keeps the failure attributable. A missing,
+                // non-numeric or negative fd is likewise an error (never a
+                // silent success). Successful protects keep the sampled
+                // debug line (first [PROTECT_OK_DEBUG_LINES] per session,
+                // counter reset in [stop]); false/throwing protects are
+                // always logged before the error is thrown.
                 // [vpnService] cannot be null at protect time: it is the
                 // non-null TunVpnService captured when [start] built this
                 // dynamic proxy (non-null Kotlin parameter carried straight
-                // into [handlePlatformCall]), so no "protect skipped: null
-                // VpnService" guard applies on this path.
+                // into [handlePlatformCall]).
                 val fd = (args.getOrNull(0) as? Number)?.toInt()
-                if (fd != null && fd >= 0) {
-                    // Strictly non-fatal: nothing here is ever thrown back
-                    // into Go.
-                    try {
-                        if (vpnService.protect(fd)) {
-                            val count = protectOkCount.incrementAndGet()
-                            if (count <= PROTECT_OK_DEBUG_LINES) {
-                                publishLogLine("[debug] (ghost) protect(fd=$fd) ok")
-                            }
-                        } else {
-                            publishLogLine(
-                                "[error] (ghost) protect(fd=$fd) returned false",
-                            )
-                        }
-                    } catch (error: Throwable) {
-                        publishLogLine(
-                            "[error] (ghost) protect(fd) threw: ${error.message ?: error}",
-                        )
-                    }
+                    ?: throw LibboxError(
+                        "libbox autoDetectInterfaceControl called without a numeric fd",
+                    )
+                if (fd < 0) {
+                    throw LibboxError(
+                        "libbox autoDetectInterfaceControl got invalid fd $fd",
+                    )
+                }
+                val protected = try {
+                    vpnService.protect(fd)
+                } catch (error: Throwable) {
+                    publishLogLine(
+                        "[error] (ghost) protect(fd=$fd) threw: ${error.message ?: error}",
+                    )
+                    throw LibboxError(
+                        "VpnService.protect(fd=$fd) failed: ${error.message ?: error}",
+                    )
+                }
+                if (!protected) {
+                    publishLogLine(
+                        "[error] (ghost) protect(fd=$fd) returned false",
+                    )
+                    throw LibboxError(
+                        "VpnService.protect(fd=$fd) returned false; aborting the dial",
+                    )
+                }
+                val count = protectOkCount.incrementAndGet()
+                if (count <= PROTECT_OK_DEBUG_LINES) {
+                    publishLogLine("[debug] (ghost) protect(fd=$fd) ok")
                 }
                 null
             }
@@ -2414,19 +2595,7 @@ object LibboxCore {
         if (server == null) {
             return
         }
-        try {
-            server.javaClass.methods.firstOrNull { it.name == "closeService" }
-                ?.invoke(server)
-        } catch (_: Throwable) {
-            // Teardown must continue.
-        }
-        try {
-            server.javaClass.methods.firstOrNull { method ->
-                method.name == "close" && method.parameterTypes.isEmpty()
-            }?.invoke(server)
-        } catch (_: Throwable) {
-            // Teardown must continue.
-        }
+        closeServer(server, null)
     }
 
     /** Boxes a primitive parameter type so [isInstance] checks succeed. */
@@ -2441,4 +2610,11 @@ object LibboxCore {
 
     /** Raised for every libbox interaction failure; message is user-facing. */
     class LibboxError(message: String) : Exception(message)
+
+    /**
+     * Internal signal that a start observed its session was superseded. The
+     * service worker recognizes it through its stale-session check, so a
+     * cancelled start never reports an error or connected status.
+     */
+    private class StartCancelled : Exception("libbox start cancelled")
 }

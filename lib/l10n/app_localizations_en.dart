@@ -242,6 +242,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get profilesRemoteRawUnsupported =>
+      'Remote subscriptions must contain a supported proxy. Raw sing-box configs can only be imported manually.';
+
+  @override
   String profilesFetchFailed(String error) {
     return 'Fetch failed: $error';
   }
@@ -404,6 +408,18 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get serverSelectionEmptyHint =>
       'Add a config or subscription on the Profiles page.';
+
+  @override
+  String get serverSortTooltip => 'Sort servers';
+
+  @override
+  String get serverSortOrigin => 'Provider order';
+
+  @override
+  String get serverSortPing => 'By ping';
+
+  @override
+  String get serverSortName => 'By name';
 
   @override
   String get serverSelectionUngrouped => 'Ungrouped';
@@ -743,6 +759,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAboutLegalese => 'GUI client for sing-box.';
+
+  @override
+  String get settingsCheckUpdates => 'Check for updates';
+
+  @override
+  String get settingsAutomaticUpdates => 'Automatic update checks';
+
+  @override
+  String get settingsAutomaticUpdatesSubtitle =>
+      'Check Ghost releases on startup';
+
+  @override
+  String get updateAvailableTitle => 'Update available';
+
+  @override
+  String updateAvailableBody(String latest, String current) {
+    return 'Ghost $latest is available. Installed version: $current.';
+  }
+
+  @override
+  String get updateDownload => 'Download';
+
+  @override
+  String get updateCheckLatest => 'You have the latest version';
+
+  @override
+  String get updateCheckFailed => 'Could not check for updates';
 
   @override
   String get settingsBackendTitle => 'Backend';

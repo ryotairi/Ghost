@@ -704,9 +704,19 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         }
         return null;
       }
-      _pendingWarnings = List<String>.of(parsed.warnings);
-      _defaultName = _preferredName(null);
-      return payload;
+      // A valid, nonempty JSON object with no supported proxies is a raw
+      // sing-box config. Network content must never become a trusted full
+      // config: remote subscriptions have to provide at least one supported
+      // proxy, and whole raw configs are accepted only via manual paste.
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = l10n.profilesInvalidFetched(
+            l10n.profilesRemoteRawUnsupported,
+          );
+        });
+      }
+      return null;
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -1157,6 +1167,10 @@ Future<Profile> _fetchUpdatedProfile(
     if (reason != null) {
       throw Exception(reason);
     }
+    // Valid, nonempty JSON object without a supported proxy: a raw sing-box
+    // config. Remote content may not replace the profile with a trusted full
+    // config; leave the stored profile untouched.
+    throw Exception(l10n.profilesRemoteRawUnsupported);
   }
   return profile.copyWith(
     rawConfig: rawConfig,

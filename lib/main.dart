@@ -12,11 +12,13 @@ import 'backend/app_links.dart';
 import 'backend/app_settings.dart';
 import 'backend/device_identity.dart';
 import 'backend/profile_store.dart';
+import 'backend/update_checker.dart';
 import 'backend/url_opener.dart';
 import 'controllers/connection_controller.dart';
 import 'controllers/logs_controller.dart';
 import 'controllers/profiles_controller.dart';
 import 'controllers/settings_controller.dart';
+import 'pages/app_update_dialog.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/settings_page.dart';
 import 'theme.dart';
@@ -85,11 +87,19 @@ Future<void> main() async {
 /// The shell also owns the one-time Telegram invitation shown on first
 /// launch through [GhostApp.urlOpener].
 class GhostApp extends StatefulWidget {
-  const GhostApp({super.key, this.urlOpener = defaultUrlOpener});
+  const GhostApp({
+    super.key,
+    this.urlOpener = defaultUrlOpener,
+    this.updateChecker = const AppUpdateChecker(),
+  });
 
   /// Opens [ghostTelegramUrl] when the first-launch invitation is
   /// accepted ([defaultUrlOpener]); injectable in tests.
   final UrlOpener urlOpener;
+
+  /// Performs the startup update check ([AppUpdateChecker]); injectable in
+  /// tests so the shell never touches the network there.
+  final AppUpdateChecker updateChecker;
 
   @override
   State<GhostApp> createState() => _GhostAppState();
@@ -138,7 +148,10 @@ class _GhostAppState extends State<GhostApp> with WidgetsBindingObserver {
         amoled: themeController.amoled,
       ),
       themeMode: themeController.themeMode,
-      home: GhostShell(urlOpener: widget.urlOpener),
+      home: GhostShell(
+        urlOpener: widget.urlOpener,
+        updateChecker: widget.updateChecker,
+      ),
     );
   }
 }
@@ -147,11 +160,19 @@ class _GhostAppState extends State<GhostApp> with WidgetsBindingObserver {
 /// NavigationBar on compact screens. Page state survives tab switches via
 /// an [IndexedStack].
 class GhostShell extends StatefulWidget {
-  const GhostShell({super.key, this.urlOpener = defaultUrlOpener});
+  const GhostShell({
+    super.key,
+    this.urlOpener = defaultUrlOpener,
+    this.updateChecker = const AppUpdateChecker(),
+  });
 
   /// Opens the first-launch invitation's Telegram link (wired through the
   /// hosting [GhostApp]).
   final UrlOpener urlOpener;
+
+  /// Runs the automatic startup update check (and any tunnel-proxied retry);
+  /// wired through the hosting [GhostApp].
+  final AppUpdateChecker updateChecker;
 
   @override
   State<GhostShell> createState() => _GhostShellState();
@@ -176,13 +197,41 @@ class _GhostShellState extends State<GhostShell> {
 
   int _index = 0;
 
+  /// Controllers observed for the deferred tunnel-proxied update retry;
+  /// attached once the providers exist (after the first frame) and detached
+  /// in [dispose].
+  ConnectionController? _updateConnection;
+  SettingsController? _updateSettings;
+
+  /// True once the startup flow has started its single automatic direct
+  /// check (or decided not to, because the preference is off).
+  bool _updateCheckStarted = false;
+
+  /// Guards against overlapping automatic direct/proxy requests.
+  bool _updateCheckInFlight = false;
+
+  /// Set when the automatic direct request failed; consumed by the first
+  /// proxy attempt (cleared BEFORE it runs, so a failing proxy request is
+  /// retried only on a later launch or manual check, never on every
+  /// controller notification).
+  bool _proxyRetryPending = false;
+
+  bool _disposed = false;
+
   @override
   void initState() {
     super.initState();
     // The invitation is offered once after the first frame: the shell (and
     // the [ThemeController] it reads the prefs through) must be mounted
-    // below the MaterialApp before the dialog can be built.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeOfferTelegram());
+    // below the MaterialApp before the dialog can be built. The automatic
+    // update check runs only after the invitation has been dismissed, so
+    // the two AlertDialogs never overlap.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runStartupFlow());
+  }
+
+  Future<void> _runStartupFlow() async {
+    await _maybeOfferTelegram();
+    await _maybeCheckForUpdates();
   }
 
   /// The one-time Telegram invitation: reads the persistence flag through
@@ -231,6 +280,124 @@ class _GhostShellState extends State<GhostShell> {
     );
   }
 
+  /// The single automatic direct update check. Runs after the Telegram
+  /// invitation flow; silent for same/older releases and every failure. A
+  /// direct failure arms the tunnel-proxied retry, which fires immediately
+  /// when the tunnel is already connected.
+  Future<void> _maybeCheckForUpdates() async {
+    if (!mounted || _disposed || _updateCheckStarted) {
+      return;
+    }
+    _updateCheckStarted = true;
+    final SettingsController settings = context.read<SettingsController>();
+    final ConnectionController connection = context
+        .read<ConnectionController>();
+    _attachUpdateListeners(settings, connection);
+    if (!settings.settings.checkForUpdates) {
+      return;
+    }
+    if (_updateCheckInFlight) {
+      return;
+    }
+    _updateCheckInFlight = true;
+    AppUpdate? update;
+    bool failed = false;
+    try {
+      update = await widget.updateChecker.check();
+    } catch (_) {
+      // Automatic failures are silent; the retry is deferred to a connected
+      // tunnel.
+      failed = true;
+    }
+    _updateCheckInFlight = false;
+    if (!mounted || _disposed) {
+      return;
+    }
+    if (failed) {
+      _proxyRetryPending = true;
+      await _maybeRetryThroughProxy();
+      return;
+    }
+    if (update != null) {
+      await showAppUpdateDialog(context, update, urlOpener: widget.urlOpener);
+    }
+  }
+
+  /// Attaches the update retry listeners exactly once; the shell's providers
+  /// exist by the time the post-frame startup flow runs.
+  void _attachUpdateListeners(
+    SettingsController settings,
+    ConnectionController connection,
+  ) {
+    if (identical(_updateSettings, settings) &&
+        identical(_updateConnection, connection)) {
+      return;
+    }
+    _updateSettings?.removeListener(_onUpdateControllersChanged);
+    _updateConnection?.removeListener(_onUpdateControllersChanged);
+    _updateSettings = settings;
+    _updateConnection = connection;
+    settings.addListener(_onUpdateControllersChanged);
+    connection.addListener(_onUpdateControllersChanged);
+  }
+
+  /// A connected tunnel (or a re-enabled preference) is the trigger for the
+  /// armed proxy retry; no periodic poll exists.
+  void _onUpdateControllersChanged() {
+    if (_disposed || !_proxyRetryPending) {
+      return;
+    }
+    unawaited(_maybeRetryThroughProxy());
+  }
+
+  /// Runs the ONE armed proxy retry when the preference is still on, the
+  /// tunnel is connected with a live client, and an HTTP-capable inbound is
+  /// enabled. The pending flag is cleared before the request so a failure
+  /// stays silent and is not retried on later notifications.
+  Future<void> _maybeRetryThroughProxy() async {
+    if (!mounted || _disposed || !_proxyRetryPending) {
+      return;
+    }
+    final SettingsController? settings = _updateSettings;
+    final ConnectionController? connection = _updateConnection;
+    if (settings == null || connection == null) {
+      return;
+    }
+    if (!settings.settings.checkForUpdates) {
+      return;
+    }
+    if (connection.status != ConnectionStatus.connected ||
+        connection.client == null) {
+      return;
+    }
+    final LocalInbound? inbound = updateProxyInbound(
+      settings.settings.localInbounds,
+    );
+    if (inbound == null) {
+      return;
+    }
+    if (_updateCheckInFlight) {
+      return;
+    }
+    _proxyRetryPending = false;
+    _updateCheckInFlight = true;
+    AppUpdate? update;
+    try {
+      update = await widget.updateChecker.check(proxy: inbound);
+    } catch (_) {
+      // Silent: automatic failures never surface UI, and this attempt is
+      // not repeated on controller notifications.
+      update = null;
+    }
+    _updateCheckInFlight = false;
+    if (!mounted || _disposed) {
+      return;
+    }
+    if (update != null) {
+      await showAppUpdateDialog(context, update, urlOpener: widget.urlOpener);
+    }
+  }
+
   void _select(int value) {
     if (value == _index) {
       return;
@@ -260,6 +427,16 @@ class _GhostShellState extends State<GhostShell> {
           label: labels[i],
         ),
     ];
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _updateSettings?.removeListener(_onUpdateControllersChanged);
+    _updateConnection?.removeListener(_onUpdateControllersChanged);
+    _updateSettings = null;
+    _updateConnection = null;
+    super.dispose();
   }
 
   @override

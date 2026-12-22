@@ -414,6 +414,7 @@ class AppSettings {
     this.sniffEnabled = true,
     this.dnsHijack = false,
     this.warp = const WarpSettings(),
+    this.checkForUpdates = true,
   });
 
   static const String defaultClashApiUrl = 'http://127.0.0.1:9090';
@@ -563,6 +564,12 @@ class AppSettings {
   /// [WarpSettings].
   final WarpSettings warp;
 
+  /// Whether the shell checks the public Forgejo releases API for a newer
+  /// stable Ghost release on startup (one automatic direct request, with a
+  /// single tunnel-proxied retry after a direct failure). Manual checks from
+  /// the Settings menu ignore this flag.
+  final bool checkForUpdates;
+
   AppSettings copyWith({
     String? clashApiUrl,
     String? clashSecret,
@@ -578,6 +585,7 @@ class AppSettings {
     bool? sniffEnabled,
     bool? dnsHijack,
     WarpSettings? warp,
+    bool? checkForUpdates,
   }) {
     return AppSettings(
       clashApiUrl: clashApiUrl ?? this.clashApiUrl,
@@ -594,6 +602,7 @@ class AppSettings {
       sniffEnabled: sniffEnabled ?? this.sniffEnabled,
       dnsHijack: dnsHijack ?? this.dnsHijack,
       warp: warp ?? this.warp,
+      checkForUpdates: checkForUpdates ?? this.checkForUpdates,
     );
   }
 
@@ -619,6 +628,7 @@ class AppSettings {
       'sniffEnabled': sniffEnabled,
       'dnsHijack': dnsHijack,
       'warp': warp.toJson(),
+      'checkForUpdates': checkForUpdates,
     };
   }
 
@@ -644,6 +654,11 @@ class AppSettings {
           : true,
       dnsHijack: json['dnsHijack'] is bool ? json['dnsHijack']! as bool : false,
       warp: WarpSettings.fromJson(json['warp']),
+      // An older payload without the key predates the feature: treat it as
+      // enabled, matching the constructor default.
+      checkForUpdates: json['checkForUpdates'] is bool
+          ? json['checkForUpdates']! as bool
+          : true,
     );
   }
 

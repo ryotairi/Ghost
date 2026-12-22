@@ -3,7 +3,7 @@
 
 // Widget tests for the Telegram links: the settings page's centered footer
 // hands the exact channel URL (ghostTelegramUrl) to the injected UrlOpener
-// without touching the six menu entries above it, and the one-time
+// without touching the seven menu entries above it, and the one-time
 // first-launch invitation shows the localized dialog exactly once - the
 // storage flag (telegramPromptStorageKey) is persisted BEFORE the dialog
 // opens, so a second app over the same SharedPreferences shows no dialog.
@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/app_links.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
+import 'package:ghost_proxy/backend/update_checker.dart';
 import 'package:ghost_proxy/backend/url_opener.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
 import 'package:ghost_proxy/controllers/logs_controller.dart';
@@ -65,6 +66,15 @@ List<SingleChildWidget> buildAppProviders(SharedPreferences preferences) {
   ];
 }
 
+/// No-network update checker for the shell tests: the startup update check
+/// must never reach the real Forgejo API here.
+AppUpdateChecker _noUpdateChecker() {
+  return AppUpdateChecker(
+    resolveVersion: () async => '1.0.0',
+    loadRelease: ({LocalInbound? proxy}) async => null,
+  );
+}
+
 /// The settings-page harness: the providers the page and its subpages
 /// read (mirroring settings_tabs_test.dart), over the same mock
 /// preferences.
@@ -115,8 +125,9 @@ void main() {
     await tester.pumpWidget(_buildSettingsHost(preferences, settings, opener));
     await tester.pumpAndSettle();
 
-    // Six destination rows plus the divider-separated About action.
-    expect(find.byType(ListTile), findsNWidgets(7));
+    // Six destination rows, the manual update row, plus the
+    // divider-separated About action.
+    expect(find.byType(ListTile), findsNWidgets(8));
     expect(find.byIcon(Icons.chevron_right), findsNWidgets(6));
 
     // The centered footer sits DIRECTLY in the scaffold body (outside the
@@ -170,7 +181,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: buildAppProviders(preferences),
-        child: const GhostApp(),
+        child: GhostApp(updateChecker: _noUpdateChecker()),
       ),
     );
     await tester.pumpAndSettle();
@@ -197,7 +208,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: buildAppProviders(preferences),
-        child: const GhostApp(),
+        child: GhostApp(updateChecker: _noUpdateChecker()),
       ),
     );
     await tester.pumpAndSettle();
@@ -213,7 +224,10 @@ void main() {
       await tester.pumpWidget(
         MultiProvider(
           providers: buildAppProviders(preferences),
-          child: GhostApp(urlOpener: opener.fn),
+          child: GhostApp(
+            urlOpener: opener.fn,
+            updateChecker: _noUpdateChecker(),
+          ),
         ),
       );
       await tester.pumpAndSettle();

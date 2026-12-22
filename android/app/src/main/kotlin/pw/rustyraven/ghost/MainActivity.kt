@@ -33,7 +33,9 @@ import org.json.JSONObject
  *  - `start(config, debug)` -> [TunVpnService.startVpn] (VPN consent is
  *    requested first because [VpnService.prepare] must be called from an
  *    Activity); `debug` toggles libbox's process debug flag.
- *  - `stop()`        -> [TunVpnService.stopVpn]
+ *  - `stop()`        -> [handleStop]: cancels a start still waiting on VPN
+ *    consent (its result is answered with `vpn_cancelled` exactly once),
+ *    then [TunVpnService.stopVpn]
  *  - `getStatus()`   -> [TunVpnService.getStatus]
  *  - `listInstalledApps()` -> every installed (enabled) application as
  *    `{packageName, label, isSystem}` maps, non-system first, then by
@@ -106,7 +108,7 @@ class MainActivity : FlutterActivity() {
                     call.argument<Boolean>("debug") ?: false,
                     result,
                 )
-                "stop" -> TunVpnService.stopVpn(applicationContext, result)
+                "stop" -> handleStop(result)
                 "getStatus" -> result.success(TunVpnService.getStatus())
                 "listInstalledApps" -> listInstalledApps(result)
                 else -> result.notImplemented()
@@ -460,6 +462,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Queues a start that is waiting on the system VPN consent dialog. */
     private fun handleStart(config: String?, debugLog: Boolean, result: MethodChannel.Result) {
         if (config == null) {
             result.error("invalid_args", "start requires a 'config' string argument", null)
@@ -475,6 +478,28 @@ class MainActivity : FlutterActivity() {
             return
         }
         TunVpnService.startVpn(applicationContext, config, debugLog, result)
+    }
+
+    /**
+     * Cancels any start still waiting on the consent dialog, then stops the
+     * tunnel. The queued result is completed once here with `vpn_cancelled`;
+     * clearing the pending fields first makes the later
+     * [onActivityResult] delivery a no-op (even when it carries RESULT_OK),
+     * so the old request is never answered twice. The stop's own result
+     * always reaches [TunVpnService.stopVpn], which is the cancellation
+     * barrier for starts already queued with the service.
+     */
+    private fun handleStop(result: MethodChannel.Result) {
+        val cancelledResult = pendingStartResult
+        pendingConfig = null
+        pendingDebugLog = false
+        pendingStartResult = null
+        cancelledResult?.error(
+            "vpn_cancelled",
+            "VPN start was cancelled by stop",
+            null,
+        )
+        TunVpnService.stopVpn(applicationContext, result)
     }
 
     /**

@@ -276,6 +276,10 @@
       "detail": { "type": "String" }
     }
   },
+  "profilesRemoteRawUnsupported": "Remote subscriptions must contain a supported proxy. Raw sing-box configs can only be imported manually.",
+  "@profilesRemoteRawUnsupported": {
+    "description": "Error when fetched remote content is a proxy-free raw sing-box config; raw configs are only accepted via manual paste."
+  },
   "profilesFetchFailed": "Fetch failed: {error}",
   "@profilesFetchFailed": {
     "description": "Error when the remote config cannot be fetched.",
@@ -497,6 +501,22 @@
   "serverSelectionEmptyHint": "Add a config or subscription on the Profiles page.",
   "@serverSelectionEmptyHint": {
     "description": "Server picker empty-state hint pointing at the Profiles page."
+  },
+  "serverSortTooltip": "Sort servers",
+  "@serverSortTooltip": {
+    "description": "Tooltip of the per-subscription sort menu button in the Dashboard/offline server picker."
+  },
+  "serverSortOrigin": "Provider order",
+  "@serverSortOrigin": {
+    "description": "Sort menu entry keeping a subscription's servers in provider/config order."
+  },
+  "serverSortPing": "By ping",
+  "@serverSortPing": {
+    "description": "Sort menu entry ordering a subscription's measured servers by delay, failed/untested servers after them."
+  },
+  "serverSortName": "By name",
+  "@serverSortName": {
+    "description": "Sort menu entry ordering a subscription's servers by their visible display name."
   },
 
   "serverSelectionUngrouped": "Ungrouped",
@@ -934,6 +954,42 @@
   "settingsAboutLegalese": "GUI client for sing-box.",
   "@settingsAboutLegalese": {
     "description": "Legalese line inside the platform about dialog."
+  },
+  "settingsCheckUpdates": "Check for updates",
+  "@settingsCheckUpdates": {
+    "description": "Settings menu row running a manual Ghost release check."
+  },
+  "settingsAutomaticUpdates": "Automatic update checks",
+  "@settingsAutomaticUpdates": {
+    "description": "General settings switch title gating the startup update check."
+  },
+  "settingsAutomaticUpdatesSubtitle": "Check Ghost releases on startup",
+  "@settingsAutomaticUpdatesSubtitle": {
+    "description": "General settings switch subtitle describing the startup release check."
+  },
+  "updateAvailableTitle": "Update available",
+  "@updateAvailableTitle": {
+    "description": "Title of the dialog announcing a newer stable Ghost release."
+  },
+  "updateAvailableBody": "Ghost {latest} is available. Installed version: {current}.",
+  "@updateAvailableBody": {
+    "description": "Update dialog body naming the latest release and the installed version.",
+    "placeholders": {
+      "latest": { "type": "String" },
+      "current": { "type": "String" }
+    }
+  },
+  "updateDownload": "Download",
+  "@updateDownload": {
+    "description": "Update dialog action opening the release web page."
+  },
+  "updateCheckLatest": "You have the latest version",
+  "@updateCheckLatest": {
+    "description": "Snackbar after a manual check finds no newer release."
+  },
+  "updateCheckFailed": "Could not check for updates",
+  "@updateCheckFailed": {
+    "description": "Snackbar after a manual update check failed."
   },
   "settingsBackendTitle": "Backend",
   "@settingsBackendTitle": {

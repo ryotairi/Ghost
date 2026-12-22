@@ -49,6 +49,14 @@ class TunVpnService : VpnService() {
         /** Intent extra carrying libbox's process debug flag (SetupOptions.Debug). */
         const val EXTRA_DEBUG = "ghost.proxy.extra.DEBUG"
 
+        /**
+         * Intent extra carrying the monotonically increasing start session id
+         * assigned by [startVpn]. A service start whose session is no longer
+         * current must never publish connected, stop the global engine, or
+         * touch a newer session's status/notification.
+         */
+        const val EXTRA_SESSION = "ghost.proxy.extra.SESSION"
+
         /** Running service instance, null when the tunnel is down. */
         @Volatile
         var instance: TunVpnService? = null
@@ -72,7 +80,96 @@ class TunVpnService : VpnService() {
         @Volatile
         internal var statusSink: EventChannel.EventSink? = null
 
-        private fun setStatus(value: String) {
+        /**
+         * Serializes session bookkeeping and the final
+         * current-check-plus-publication step of a worker. [currentSession]
+         * is 0 while no start owns the tunnel (idle, stopped, or between
+         * sessions).
+         */
+        private val sessionLock = Any()
+
+        /** Last session id handed out by [beginSession]; guarded by [sessionLock]. */
+        private var nextSession: Long = 0L
+
+        /**
+         * Session currently allowed to publish, 0 when none. Guarded by
+         * [sessionLock] for read-modify-write; volatile so [setStatus] can
+         * compare it without blocking.
+         */
+        @Volatile
+        private var currentSession: Long = 0L
+
+        /** Starts a new session: increments the counter and makes it current. */
+        private fun beginSession(): Long = synchronized(sessionLock) {
+            val id = nextSession + 1
+            nextSession = id
+            currentSession = id
+            id
+        }
+
+        /**
+         * Invalidates whatever session is current (if any) and returns it.
+         * A stop does this before any teardown, so every earlier start -
+         * queued service creation, a blocking LibboxCore.start, or a pending
+         * consent result - observes that it is stale.
+         */
+        private fun invalidateCurrentSession(): Long = synchronized(sessionLock) {
+            val stopped = currentSession
+            currentSession = 0L
+            stopped
+        }
+
+        /**
+         * Invalidates [session] only while it is still the current one.
+         * Lifecycle paths (revoke, destroy, a worker's own error) use this
+         * so they never touch a newer session's engine or status.
+         */
+        private fun invalidateSessionIfCurrent(session: Long): Boolean =
+            synchronized(sessionLock) {
+                if (session != 0L && currentSession == session) {
+                    currentSession = 0L
+                    true
+                } else {
+                    false
+                }
+            }
+
+        /** True while [session] is the one allowed to publish. */
+        private fun isCurrentSession(session: Long): Boolean =
+            session != 0L && currentSession == session
+
+        /**
+         * Runs [block] while holding [sessionLock], only when [session] is
+         * still current. A worker's final "is my session current?" check and
+         * its status/notification publication therefore happen atomically: a
+         * stop or newer start either happened first (block skipped) or
+         * completes after this publication.
+         */
+        private fun runIfCurrentSession(session: Long, block: () -> Unit): Boolean =
+            synchronized(sessionLock) {
+                if (session == 0L || currentSession != session) {
+                    false
+                } else {
+                    block()
+                    true
+                }
+            }
+
+        /**
+         * Publishes [value] into [status] and the Dart sink. When [session]
+         * is non-null the write is suppressed if a DIFFERENT session is
+         * still current; `session = 0` means "the stop's session was
+         * invalidated" and is allowed only until a newer start becomes
+         * current. A null [session] keeps the old unconditional behavior for
+         * callers that are not session-scoped.
+         */
+        private fun setStatus(value: String, session: Long? = null) {
+            if (session != null) {
+                val current = currentSession
+                if (current != 0L && current != session) {
+                    return
+                }
+            }
             status = value
             // EventSink callbacks belong on the main thread (the EventChannel
             // contract); setStatus itself runs from arbitrary threads (the
@@ -91,41 +188,92 @@ class TunVpnService : VpnService() {
             debugLog: Boolean,
             result: MethodChannel.Result?,
         ) {
+            // Begins the new session before the service intent exists: a stop
+            // arriving between here and onCreate already marks this start
+            // stale, and the queued service creation cannot publish later.
+            val session = beginSession()
             val intent = Intent(context, TunVpnService::class.java).apply {
                 putExtra(EXTRA_CONFIG, configJson)
                 putExtra(EXTRA_DEBUG, debugLog)
+                putExtra(EXTRA_SESSION, session)
             }
             try {
-                setStatus("connecting")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
+                // Starting the service and publishing 'connecting' are one
+                // atomic step against [sessionLock]: a stop either
+                // invalidates this session first (nothing is launched) or
+                // happens after launch and cancels the queued service.
+                val launched = runIfCurrentSession(session) {
+                    setStatus("connecting", session)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
                 }
-                result?.success("ok")
+                if (launched) {
+                    result?.success("ok")
+                } else {
+                    result?.error(
+                        "vpn_cancelled",
+                        "VPN start was superseded by stop",
+                        null,
+                    )
+                }
             } catch (error: Throwable) {
-                setStatus("disconnected")
+                invalidateSessionIfCurrent(session)
+                setStatus("disconnected", session)
                 result?.error("start_failed", "failed to start VPN service: $error", null)
             }
         }
 
-        /** Stops the running tunnel (no-op when already down). */
+        /**
+         * Real cancellation barrier: invalidates the current start (even
+         * while the service instance is still null because its creation is
+         * queued), cancels/closes any engine including a half-started one,
+         * closes the current service's TUN, stops the service, and leaves the
+         * status mirror at 'disconnected' for the stop's own session.
+         *
+         * A genuine stop failure is still reported through [result], but
+         * never short-circuits the cancellation cleanup above.
+         */
         fun stopVpn(context: Context, result: MethodChannel.Result?) {
+            val stoppedSession = invalidateCurrentSession()
+            // Snapshot the instance BEFORE the potentially blocking engine
+            // stop: a newer service instance created while this runs must not
+            // be mistaken for the one being stopped.
             val service = instance
-            if (service == null) {
-                result?.success("not_running")
-                return
-            }
-            setStatus("stopping")
+            val wasRunning = stoppedSession != 0L || service != null
+            setStatus("stopping", stoppedSession)
+            var failure: Throwable? = null
+            // Always request the engine stop: no instance only means the
+            // service has not reached onCreate yet, or LibboxCore.start is
+            // blocked - both still have something to cancel.
             try {
-                service.stopEngine()
-                result?.success("ok")
+                LibboxCore.stop()
             } catch (error: Throwable) {
-                // Even on failure the service must come down.
-                service.forceStop()
-                result?.error("stop_failed", "failed to stop the engine: $error", null)
-            } finally {
+                failure = error
+            }
+            try {
+                service?.closeTun()
+                service?.stopSelf()
+            } catch (error: Throwable) {
+                if (failure == null) {
+                    failure = error
+                }
+            }
+            try {
+                // Authoritative teardown even when instance was null.
                 context.stopService(Intent(context, TunVpnService::class.java))
+            } catch (error: Throwable) {
+                if (failure == null) {
+                    failure = error
+                }
+            }
+            setStatus("disconnected", stoppedSession)
+            if (failure != null) {
+                result?.error("stop_failed", "failed to stop the engine: $failure", null)
+            } else {
+                result?.success(if (wasRunning) "ok" else "not_running")
             }
         }
 
@@ -182,38 +330,100 @@ class TunVpnService : VpnService() {
         instance = this
     }
 
+    /**
+     * Session this service instance most recently started, 0 before the
+     * first valid start. Used by lifecycle paths to decide whether this
+     * instance still owns the current engine/session.
+     */
+    @Volatile
+    private var lastStartSession: Long = 0L
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val config = intent?.getStringExtra(EXTRA_CONFIG)
-        if (config == null) {
-            // Redelivery without a payload: nothing we can run.
-            forceStop()
+        val startIntent = intent
+        if (startIntent == null) {
+            // Missing session intent: no session can own this start.
+            if (currentSession == 0L) {
+                closeTun()
+            }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-
-        // Foreground first (within the 5s window) - starting libbox may block.
-        ensureChannel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification("Starting tunnel..."),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification("Starting tunnel..."))
+        val session = startIntent.getLongExtra(EXTRA_SESSION, 0L)
+        val config = startIntent.getStringExtra(EXTRA_CONFIG)
+        if (session <= 0L || config == null || !isCurrentSession(session)) {
+            // Missing or superseded start: never touch the global engine or
+            // a newer session's status/notification. Only this instance's own
+            // tun is closed, and only when no newer session is current.
+            val malformedCurrent = config == null && isCurrentSession(session)
+            if (malformedCurrent) {
+                invalidateSessionIfCurrent(session)
+            }
+            if (currentSession == 0L) {
+                closeTun()
+            }
+            stopSelf(startId)
+            if (malformedCurrent) {
+                setStatus("disconnected", session)
+            }
+            return START_NOT_STICKY
         }
+        val debugLog = startIntent.getBooleanExtra(EXTRA_DEBUG, false)
 
-        setStatus("connecting")
+        // Foreground first (within the 5s window) - starting libbox may
+        // block. The whole acceptance (current check, foreground
+        // notification, 'connecting') is atomic with session bookkeeping, so
+        // a stop/newer start cannot leave a stale 'connecting' or clobber a
+        // newer session's notification.
+        val accepted = runIfCurrentSession(session) {
+            ensureChannel()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Starting tunnel..."),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification("Starting tunnel..."))
+            }
+            setStatus("connecting", session)
+        }
+        if (!accepted) {
+            // Superseded between the initial check and foreground: clean
+            // only this instance's tun, never a newer session's resources.
+            if (currentSession == 0L) {
+                closeTun()
+            }
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        lastStartSession = session
         Thread {
             try {
                 LibboxCore.start(
                     this,
                     config,
                     this,
-                    intent.getBooleanExtra(EXTRA_DEBUG, false),
-                )
-                setStatus("connected")
-                notify(buildNotification("Tunnel connected"))
+                    debugLog,
+                ) { !isCurrentSession(session) }
+                // Publish connected/notification only while this is still the
+                // current session, atomically with the check.
+                runIfCurrentSession(session) {
+                    setStatus("connected", session)
+                    notify(buildNotification("Tunnel connected"))
+                }
             } catch (error: Throwable) {
+                if (!isCurrentSession(session)) {
+                    // A stop or newer start superseded this worker while it
+                    // was blocked. Its own server was already closed by the
+                    // cancellation path; publish no error, no connected
+                    // status, no notification, and never stop the global
+                    // engine or touch the newer session.
+                    android.util.Log.i(
+                        TAG,
+                        "ignoring stale tunnel start: ${error.message ?: error}",
+                    )
+                    return@Thread
+                }
                 android.util.Log.e(TAG, "tunnel start failed", error)
                 // The MethodChannel answer went out long ago ("ok" from
                 // startVpn), so without this the failure would never reach
@@ -221,11 +431,17 @@ class TunVpnService : VpnService() {
                 LibboxCore.publishError(
                     "vpn service: tunnel start failed: ${error.message ?: error}",
                 )
-                setStatus("disconnected")
-                notify(buildNotification("Tunnel failed: ${error.message}"))
-                stopSelf()
-                if (instance === this) {
-                    instance = null
+                // Invalidate only THIS worker's session, then publish its
+                // terminal status atomically: a newer session that begins
+                // right after is free to publish its own status/notification.
+                runIfCurrentSession(session) {
+                    invalidateSessionIfCurrent(session)
+                    setStatus("disconnected", session)
+                    notify(buildNotification("Tunnel failed: ${error.message}"))
+                    stopSelf()
+                    if (instance === this) {
+                        instance = null
+                    }
                 }
             }
         }.start()
@@ -240,10 +456,22 @@ class TunVpnService : VpnService() {
         if (wasLive) {
             instance = null
         }
-        // Engine may still be up if the system killed the service without a
-        // stop call.
+        val session = lastStartSession
+        // Only a destroy that still owns the CURRENT session (and is still
+        // the live instance) may stop the global engine. A stale destroy
+        // (stop already invalidated it, a newer session owns the tunnel, or a
+        // newer instance replaced this one) cleans only this instance's own
+        // TUN/service and never touches the newer engine or status.
+        val ownedCurrentSession =
+            wasLive && invalidateSessionIfCurrent(session)
         try {
-            LibboxCore.stop()
+            if (ownedCurrentSession) {
+                // Engine may still be up if the system killed the service
+                // without a stop call.
+                LibboxCore.stop()
+            } else {
+                closeTun()
+            }
         } catch (error: Throwable) {
             // Make the stop-path failure visible on the Logs page too;
             // teardown itself still continues (best effort).
@@ -251,13 +479,13 @@ class TunVpnService : VpnService() {
                 "vpn service: engine stop failed: ${error.message ?: error}",
             )
         } finally {
-            // Belt and braces over [stopEngine]'s mirror reset: whatever
-            // destroyed this service (stop call, system reclaim, engine
-            // death), the tunnel is gone by the time onDestroy runs, so the
-            // status mirror must end at 'disconnected' - even when the
-            // LibboxCore.stop() above threw.
-            if (wasLive) {
-                setStatus("disconnected")
+            // The tunnel is gone by the time onDestroy runs, so a destroy
+            // that owned the current session must leave the mirror at
+            // 'disconnected' - even when LibboxCore.stop() threw. A stale
+            // destroy stays silent (stop/newer start already published).
+            if (ownedCurrentSession) {
+                closeTun()
+                setStatus("disconnected", session)
             }
         }
         super.onDestroy()
@@ -400,32 +628,53 @@ class TunVpnService : VpnService() {
         // Clear the "established" notification state only when stopping.
     }
 
-    /** Orderly shutdown: close tun, stop libbox, stop the service. */
+    /**
+     * Orderly shutdown: close tun, stop libbox, stop the service.
+     *
+     * Only the session this instance still owns may reach the global engine;
+     * a stale call (newer session current, or already invalidated) cleans
+     * only this instance's own resources and publishes no status.
+     */
     fun stopEngine() {
+        val session = lastStartSession
+        val ownedCurrentSession =
+            instance === this && invalidateSessionIfCurrent(session)
+        if (!ownedCurrentSession) {
+            closeTun()
+            stopSelf()
+            return
+        }
         // Mirror the in-flight state first, then guarantee a terminal
         // 'disconnected' even when libbox's stop throws: every teardown
         // path must leave the Dart-side status channel ended, or the UI
         // keeps showing "connected" over a dead tunnel.
-        setStatus("stopping")
+        setStatus("stopping", session)
         try {
             LibboxCore.stop()
         } finally {
             closeTun()
             stopSelf()
-            setStatus("disconnected")
+            setStatus("disconnected", session)
         }
     }
 
     /** Emergency teardown used when the engine refuses to cooperate. */
     fun forceStop() {
-        try {
-            LibboxCore.stop()
-        } catch (_: Throwable) {
-            // Teardown must continue.
+        val session = lastStartSession
+        val ownedCurrentSession =
+            instance === this && invalidateSessionIfCurrent(session)
+        if (ownedCurrentSession) {
+            try {
+                LibboxCore.stop()
+            } catch (_: Throwable) {
+                // Teardown must continue.
+            }
         }
         closeTun()
         stopSelf()
-        setStatus("disconnected")
+        if (ownedCurrentSession) {
+            setStatus("disconnected", session)
+        }
         if (instance === this) {
             instance = null
         }

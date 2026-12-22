@@ -506,6 +506,12 @@ abstract class AppLocalizations {
   /// **'Fetched content is not a valid config or subscription:\n{detail}'**
   String profilesInvalidFetched(String detail);
 
+  /// Error when fetched remote content is a proxy-free raw sing-box config; raw configs are only accepted via manual paste.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote subscriptions must contain a supported proxy. Raw sing-box configs can only be imported manually.'**
+  String get profilesRemoteRawUnsupported;
+
   /// Error when the remote config cannot be fetched.
   ///
   /// In en, this message translates to:
@@ -769,6 +775,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add a config or subscription on the Profiles page.'**
   String get serverSelectionEmptyHint;
+
+  /// Tooltip of the per-subscription sort menu button in the Dashboard/offline server picker.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort servers'**
+  String get serverSortTooltip;
+
+  /// Sort menu entry keeping a subscription's servers in provider/config order.
+  ///
+  /// In en, this message translates to:
+  /// **'Provider order'**
+  String get serverSortOrigin;
+
+  /// Sort menu entry ordering a subscription's measured servers by delay, failed/untested servers after them.
+  ///
+  /// In en, this message translates to:
+  /// **'By ping'**
+  String get serverSortPing;
+
+  /// Sort menu entry ordering a subscription's servers by their visible display name.
+  ///
+  /// In en, this message translates to:
+  /// **'By name'**
+  String get serverSortName;
 
   /// Title of the single group collecting every ordinary (standalone) profile's servers in the offline server picker.
   ///
@@ -1381,6 +1411,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'GUI client for sing-box.'**
   String get settingsAboutLegalese;
+
+  /// Settings menu row running a manual Ghost release check.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get settingsCheckUpdates;
+
+  /// General settings switch title gating the startup update check.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic update checks'**
+  String get settingsAutomaticUpdates;
+
+  /// General settings switch subtitle describing the startup release check.
+  ///
+  /// In en, this message translates to:
+  /// **'Check Ghost releases on startup'**
+  String get settingsAutomaticUpdatesSubtitle;
+
+  /// Title of the dialog announcing a newer stable Ghost release.
+  ///
+  /// In en, this message translates to:
+  /// **'Update available'**
+  String get updateAvailableTitle;
+
+  /// Update dialog body naming the latest release and the installed version.
+  ///
+  /// In en, this message translates to:
+  /// **'Ghost {latest} is available. Installed version: {current}.'**
+  String updateAvailableBody(String latest, String current);
+
+  /// Update dialog action opening the release web page.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get updateDownload;
+
+  /// Snackbar after a manual check finds no newer release.
+  ///
+  /// In en, this message translates to:
+  /// **'You have the latest version'**
+  String get updateCheckLatest;
+
+  /// Snackbar after a manual update check failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check for updates'**
+  String get updateCheckFailed;
 
   /// Backend list tile title in the about card.
   ///

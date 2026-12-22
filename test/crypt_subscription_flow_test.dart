@@ -506,7 +506,8 @@ void main() {
         await tester.runAsync(() => server.start());
         addTearDown(server.stop);
 
-        // The server answers with a small sing-box config and a
+        // The server answers with a small supported-proxy sing-box config
+        // (remote proxy-free raw JSON is rejected by design) and a
         // subscription-userinfo header (traffic + expiry 10 days out).
         final int expireSeconds =
             DateTime.now()
@@ -517,7 +518,13 @@ void main() {
             'upload=1; download=2; total=100; expire=$expireSeconds';
         server.body = jsonEncode(<String, Object?>{
           'outbounds': <Map<String, Object?>>[
-            <String, Object?>{'type': 'direct', 'tag': 'direct'},
+            <String, Object?>{
+              'type': 'vless',
+              'tag': 'crypt-node',
+              'server': 'crypt.example',
+              'server_port': 443,
+              'uuid': '77777777-7777-7777-7777-777777777777',
+            },
           ],
         });
 
@@ -594,12 +601,14 @@ void main() {
         expect(path, '/');
         expect(gotHeaders['user-agent'], happUserAgent);
 
-        // The profile persisted: the fetched config, a moved updatedAt,
-        // and the metadata parsed from the fetched userinfo headers -
-        // checked through a FRESH ProfileStore (real persistence).
+        // The profile persisted: a config rebuilt from the fetched supported
+        // proxy (remote raw configs are never stored verbatim), a moved
+        // updatedAt, and the metadata parsed from the fetched userinfo
+        // headers - checked through a FRESH ProfileStore (real persistence).
         final Profile persisted = ProfileStore(preferences: preferences)
             .getProfile('crypt-1')!;
-        expect(persisted.rawConfig, server.body);
+        expect(persisted.rawConfig, isNot(server.body));
+        expect(persisted.rawConfig, contains('crypt-node'));
         expect(persisted.updatedAt.isAfter(DateTime(2026, 1, 1)), isTrue);
         expect(persisted.subscription.total, 100);
         expect(persisted.subscription.upload, 1);

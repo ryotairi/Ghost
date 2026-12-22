@@ -181,6 +181,14 @@ Future<Uint8List> openGhostBox(
     keyPair: recipientKeyPair,
     remotePublicKey: SimplePublicKey(ephemeralRaw, type: KeyPairType.x25519),
   );
+  // RFC 7748 degenerate peer inputs (low-order points, e.g. the all-zero
+  // public key) produce the all-zero shared secret for EVERY recipient
+  // private key. Anyone could therefore derive the same HKDF key and forge
+  // a sealed response, so reject it before key derivation.
+  final List<int> sharedBytes = await shared.extractBytes();
+  if (sharedBytes.every((int byte) => byte == 0)) {
+    throw const FormatException('Ghost sealed box shared secret is all zero');
+  }
   final SecretKey key = await _deriveGhostKey(shared);
   try {
     final List<int> plain = await Chacha20.poly1305Aead().decrypt(

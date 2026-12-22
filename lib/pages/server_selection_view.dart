@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../backend/clash_api_client.dart';
 import '../backend/profile_store.dart';
 import '../backend/server_selection.dart';
+import '../backend/server_sorting.dart';
 import '../controllers/profiles_controller.dart';
 import '../theme.dart';
 import '../utils/l10n.dart';
@@ -280,11 +281,22 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
   static const String _ungroupedKey = 'ungrouped';
   final Set<String> _expanded = <String>{};
 
+  /// View-only sort mode per subscription profile id; absent means
+  /// [ServerSortMode.origin]. Not persisted - a fresh sliver starts in
+  /// provider order.
+  final Map<String, ServerSortMode> _sortModes = <String, ServerSortMode>{};
+
   void _toggle(String key) {
     setState(() {
       if (!_expanded.add(key)) {
         _expanded.remove(key);
       }
+    });
+  }
+
+  void _setSortMode(String profileId, ServerSortMode mode) {
+    setState(() {
+      _sortModes[profileId] = mode;
     });
   }
 
@@ -317,6 +329,8 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
       final String expansionKey = 'subscription-${entry.profile.id}';
       final bool expanded = _expanded.contains(expansionKey);
       final bool active = entry.profile.id == activeProfileId;
+      final ServerSortMode sortMode =
+          _sortModes[entry.profile.id] ?? ServerSortMode.origin;
       items.add(
         (BuildContext context) => _FlatGroupHeader(
           cardKey: ValueKey<String>(
@@ -343,6 +357,13 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
           onUpdate: widget.onSubscriptionUpdate == null
               ? null
               : () => widget.onSubscriptionUpdate!(entry.profile),
+          sortKey: ValueKey<String>('subscription-sort-${entry.profile.id}'),
+          // The per-subscription sort menu is view-only and appears on
+          // every subscription header, whether or not update/delay
+          // callbacks exist.
+          sortMode: sortMode,
+          onSortChanged: (ServerSortMode mode) =>
+              _setSortMode(entry.profile.id, mode),
           testAllKey: ValueKey<String>(
             'subscription-delay-all-${entry.profile.id}',
           ),
@@ -362,7 +383,15 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
         ),
       );
       if (expanded) {
-        for (final ProfileServer server in entry.servers) {
+        // Rows iterate a freshly sorted COPY; [entry.servers] itself stays in
+        // provider order for the effective pick, the count and the test-all
+        // callback, so sorting never changes the selection or connection
+        // config.
+        for (final ProfileServer server in sortProfileServers(
+          entry.servers,
+          sortMode,
+          widget.delayResults,
+        )) {
           items.add(
             (BuildContext context) => _FlatServerRow(
               margin: itemMargin,
@@ -412,6 +441,10 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
           updateKey: null,
           // Ordinary (non-subscription) profiles get no update button.
           onUpdate: null,
+          sortKey: null,
+          // ...and no per-subscription sort menu either.
+          sortMode: null,
+          onSortChanged: null,
           testAllKey: null,
           onTestAll: null,
           testingAll: false,
@@ -458,6 +491,9 @@ class _FlatGroupHeader extends StatelessWidget {
     required this.margin,
     required this.updateKey,
     required this.onUpdate,
+    required this.sortKey,
+    required this.sortMode,
+    required this.onSortChanged,
     required this.testAllKey,
     required this.onTestAll,
     required this.testingAll,
@@ -480,6 +516,18 @@ class _FlatGroupHeader extends StatelessWidget {
   /// The update action of a subscription header; null removes the button
   /// (the header stays update-less, exactly like before the feature).
   final VoidCallback? onUpdate;
+
+  /// Key of the per-subscription sort [PopupMenuButton]
+  /// (`subscription-sort-<profileId>`); null on headers without sorting
+  /// (the Ungrouped card).
+  final Key? sortKey;
+
+  /// Current view-only ordering of this subscription's rows; null removes
+  /// the sort menu (the Ungrouped card has no per-subscription ordering).
+  final ServerSortMode? sortMode;
+
+  /// Applies a newly picked ordering to this subscription's rows.
+  final ValueChanged<ServerSortMode>? onSortChanged;
 
   final Key? testAllKey;
   final VoidCallback? onTestAll;
@@ -535,6 +583,32 @@ class _FlatGroupHeader extends StatelessWidget {
                 tooltip: context.l10n.profilesUpdateSubscription,
                 icon: const Icon(Icons.sync),
                 onPressed: onUpdate,
+              ),
+            if (sortMode != null && onSortChanged != null)
+              PopupMenuButton<ServerSortMode>(
+                key: sortKey,
+                tooltip: context.l10n.serverSortTooltip,
+                icon: const Icon(Icons.sort),
+                initialValue: sortMode,
+                onSelected: onSortChanged,
+                itemBuilder: (BuildContext menuContext) =>
+                    <PopupMenuEntry<ServerSortMode>>[
+                      CheckedPopupMenuItem<ServerSortMode>(
+                        value: ServerSortMode.origin,
+                        checked: sortMode == ServerSortMode.origin,
+                        child: Text(menuContext.l10n.serverSortOrigin),
+                      ),
+                      CheckedPopupMenuItem<ServerSortMode>(
+                        value: ServerSortMode.ping,
+                        checked: sortMode == ServerSortMode.ping,
+                        child: Text(menuContext.l10n.serverSortPing),
+                      ),
+                      CheckedPopupMenuItem<ServerSortMode>(
+                        value: ServerSortMode.name,
+                        checked: sortMode == ServerSortMode.name,
+                        child: Text(menuContext.l10n.serverSortName),
+                      ),
+                    ],
               ),
             if (onTestAll != null)
               IconButton(

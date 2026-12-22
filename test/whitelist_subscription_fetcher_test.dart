@@ -240,6 +240,32 @@ Future<Harness> makeHarness() async {
   );
 }
 
+/// Builds a deterministic FORGED sealed-hex response the way an attacker can
+/// WITHOUT the client's private key: the 32-byte all-zero (RFC 7748
+/// low-order) ephemeral public key yields an all-zero X25519 shared secret
+/// for every recipient, so the attacker derives the same HKDF-SHA256 key
+/// and ChaCha20-Poly1305 seals any plaintext. Fixed nonce; no randomness.
+Future<String> forgeAllZeroSharedSecretEnvelopeHex(String plaintext) async {
+  final SecretKey key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32)
+      .deriveKey(
+        secretKey: SecretKey(List<int>.filled(32, 0)),
+        nonce: const <int>[],
+        info: utf8.encode(ghostSubscriptionHkdfInfo),
+      );
+  final SecretBox box = await Chacha20.poly1305Aead().encrypt(
+    utf8.encode(plaintext),
+    secretKey: key,
+    nonce: Uint8List.fromList(List<int>.generate(12, (int index) => index)),
+    aad: const <int>[],
+  );
+  return bytesToLowercaseHex(<int>[
+    ...Uint8List(32), // all-zero low-order ephemeral public key
+    ...box.nonce,
+    ...box.cipherText,
+    ...box.mac.bytes,
+  ]);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -597,6 +623,35 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test(
+      'an all-zero shared-secret forged envelope is rejected, never returned',
+      () async {
+        // The attacker cannot read `b`, but does not need to: sealing to a
+        // zero ephemeral X25519 public key reproduces the all-zero shared
+        // secret under ANY client private key. The plaintext is a fully
+        // valid envelope, so only the shared-secret guard can stop it.
+        const String marker = 'whitelist-forgery-attacker-marker';
+        final String forgedHex = await forgeAllZeroSharedSecretEnvelopeHex(
+          jsonEncode(<String, Object?>{
+            'status': 200,
+            'body': marker,
+            'headers': <String, String>{},
+          }),
+        );
+        SubscriptionFetchResult? forgedResult;
+        Object? thrown;
+        try {
+          forgedResult = await harness.fetch(script: Script(body: forgedHex));
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown, isA<FormatException>());
+        expect(forgedResult, isNull);
+        expect(forgedResult?.body ?? '', isNot(contains(marker)));
+        expect(forgedResult?.info.title ?? '', isNot(contains(marker)));
+      },
+    );
   });
 
   group('client lifecycle', () {
