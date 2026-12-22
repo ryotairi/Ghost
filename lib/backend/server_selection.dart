@@ -50,6 +50,73 @@ class ProfileServer {
   final String type;
 }
 
+/// The exact marker separating a server tag's display name from its
+/// Base64-encoded description payload: `<name>?serverDescription=<Base64>`.
+const String _serverDescriptionMarker = '?serverDescription=';
+
+/// The DISPLAY title of a server [tag]: the substring before the FIRST
+/// exact [_serverDescriptionMarker] (e.g. `Название` for
+/// `Название?serverDescription=<Base64 описание>`), or [tag] verbatim when
+/// the tag carries no marker.
+///
+/// Display-only: selection, config emission, delay keys and persistence
+/// must always deal with the RAW tag.
+String serverDisplayTag(String tag) {
+  final int marker = tag.indexOf(_serverDescriptionMarker);
+  if (marker < 0) {
+    return tag;
+  }
+  return tag.substring(0, marker);
+}
+
+/// The decoded description carried by a server [tag] after its FIRST
+/// [_serverDescriptionMarker], or null when there is no marker, the payload
+/// is blank (after trimming and cutting at the first `&`), or the payload
+/// does not strictly decode: standard Base64 and Base64URL (`-`/`_`) are
+/// both accepted, existing `=` padding is stripped and re-added per the
+/// post-strip remainder, a length of 1 modulo 4 cannot round-trip and is
+/// rejected, and the decoded bytes must be well-formed UTF-8. Any
+/// [FormatException] along that pipeline yields null - the helper never
+/// throws and never returns undecodable text. Display-only companion of
+/// [serverDisplayTag].
+String? serverDescriptionOf(String tag) {
+  final int marker = tag.indexOf(_serverDescriptionMarker);
+  if (marker < 0) {
+    return null;
+  }
+  final String rest = tag.substring(marker + _serverDescriptionMarker.length);
+  String payload = rest.trim();
+  final int ampersand = payload.indexOf('&');
+  if (ampersand >= 0) {
+    payload = payload.substring(0, ampersand);
+  }
+  if (payload.isEmpty) {
+    return null;
+  }
+  // Base64URL characters fold onto the standard alphabet; existing padding
+  // is stripped so it can be re-added canonically below.
+  payload = payload.replaceAll('-', '+').replaceAll('_', '/');
+  int end = payload.length;
+  while (end > 0 && payload.codeUnitAt(end - 1) == 0x3D) {
+    end--;
+  }
+  payload = payload.substring(0, end);
+  final int remainder = payload.length % 4;
+  if (remainder == 1) {
+    return null;
+  }
+  if (remainder > 0) {
+    payload = payload.padRight(payload.length + 4 - remainder, '=');
+  }
+  try {
+    // utf8.decode is strict by default (allowMalformed: false): malformed
+    // byte sequences throw the FormatException caught below.
+    return utf8.decode(base64Decode(payload));
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Parses [rawConfig] into the servers a user can pick for the profile.
 ///
 /// Rules:

@@ -7,8 +7,10 @@
 // round-trip, copyWith/clear), ProfilesController.selectServer (persistence,
 // active id, notify-once, unknown/blank no-ops via mock SharedPreferences),
 // the pure config helpers serversFromConfig, ensureSelectedServer and
-// selectorTagForSelected (lib/backend/server_selection.dart), and the
-// injection integration: a REFERENCED profile's selected selector default
+// selectorTagForSelected (lib/backend/server_selection.dart), the
+// display-only tag helpers serverDisplayTag/serverDescriptionOf
+// (?serverDescription= splitting and strict Base64/Base64URL decoding), and
+// the injection integration: a REFERENCED profile's selected selector default
 // survives the ghost-prof retagging of injectRouteProfileOutbounds
 // (lib/backend/config_merge.dart).
 //
@@ -94,6 +96,13 @@ Profile _profile({String selectedServer = '', DateTime? updatedAt}) {
   );
 }
 
+/// [encoded] re-encoded as unpadded Base64URL: `+`/`/` become `-`/`_` and
+/// trailing `=` padding is stripped - the payload shape a link can carry
+/// when its author skipped the padding.
+String _base64UrlUnpadded(String encoded) {
+  return encoded.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -172,48 +181,39 @@ void main() {
       expect(profile.sendHwid, isTrue);
     });
 
-    test(
-      'legacy JSON without the new keys loads with the defaults',
-      () {
-        final Profile legacy = Profile.fromJson(<String, Object?>{
-          'id': 'p-1',
-          'name': 'name',
-          'rawConfig': '{}',
-          'updatedAt': '2024-01-02T00:00:00.000',
-        });
-        expect(legacy.subscription.isEmpty, isTrue);
-        expect(legacy.sendHwid, isTrue);
-      },
-    );
+    test('legacy JSON without the new keys loads with the defaults', () {
+      final Profile legacy = Profile.fromJson(<String, Object?>{
+        'id': 'p-1',
+        'name': 'name',
+        'rawConfig': '{}',
+        'updatedAt': '2024-01-02T00:00:00.000',
+      });
+      expect(legacy.subscription.isEmpty, isTrue);
+      expect(legacy.sendHwid, isTrue);
+    });
 
-    test(
-      'corrupt non-map subscription and non-bool sendHwid fall back defensively',
-      () {
-        final Profile garbage = Profile.fromJson(<String, Object?>{
-          'id': 'p-1',
-          'name': 'name',
-          'rawConfig': '{}',
-          'updatedAt': '2024-01-02T00:00:00.000',
-          'subscription': 'garbage',
-          'sendHwid': 'not-a-bool',
-        });
-        expect(garbage.subscription.isEmpty, isTrue);
-        expect(garbage.sendHwid, isTrue);
-      },
-    );
+    test('corrupt non-map subscription and non-bool sendHwid fall back defensively', () {
+      final Profile garbage = Profile.fromJson(<String, Object?>{
+        'id': 'p-1',
+        'name': 'name',
+        'rawConfig': '{}',
+        'updatedAt': '2024-01-02T00:00:00.000',
+        'subscription': 'garbage',
+        'sendHwid': 'not-a-bool',
+      });
+      expect(garbage.subscription.isEmpty, isTrue);
+      expect(garbage.sendHwid, isTrue);
+    });
 
-    test(
-      'toJson omits subscription when empty but always stores sendHwid',
-      () {
-        final Map<String, Object?> without = _profile().toJson();
-        expect(without.containsKey('subscription'), isFalse);
-        expect(without['sendHwid'], isTrue);
-        final Map<String, Object?> toggled =
-            profileWith(sendHwid: false).toJson();
-        expect(toggled['sendHwid'], isFalse);
-        expect(toggled.containsKey('subscription'), isFalse);
-      },
-    );
+    test('toJson omits subscription when empty but always stores sendHwid', () {
+      final Map<String, Object?> without = _profile().toJson();
+      expect(without.containsKey('subscription'), isFalse);
+      expect(without['sendHwid'], isTrue);
+      final Map<String, Object?> toggled = profileWith(sendHwid: false)
+          .toJson();
+      expect(toggled['sendHwid'], isFalse);
+      expect(toggled.containsKey('subscription'), isFalse);
+    });
 
     test('round-trip preserves subscription and sendHwid', () {
       final Profile original = profileWith(
@@ -225,9 +225,7 @@ void main() {
         ),
         sendHwid: false,
       );
-      final Profile back = Profile.fromJson(
-        original.toJson(),
-      );
+      final Profile back = Profile.fromJson(original.toJson());
       expect(back.subscription.upload, 10);
       expect(back.subscription.download, 20);
       expect(back.subscription.total, 100);
@@ -242,15 +240,14 @@ void main() {
       expect(withInfo.subscription.upload, 10);
       // SubscriptionInfo.none passed explicitly clears.
       expect(
-        withInfo.copyWith(subscription: SubscriptionInfo.none).subscription
+        withInfo
+            .copyWith(subscription: SubscriptionInfo.none)
+            .subscription
             .isEmpty,
         isTrue,
       );
       // Omitted keeps.
-      expect(
-        withInfo.copyWith(name: 'renamed').subscription.upload,
-        10,
-      );
+      expect(withInfo.copyWith(name: 'renamed').subscription.upload, 10);
     });
 
     test('copyWith(sendHwid:) toggles and keeps', () {
@@ -460,6 +457,80 @@ void main() {
         expect(serversFromConfig(config), isEmpty);
       },
     );
+  });
+
+  group('server display helpers', () {
+    test('tags without a marker pass through verbatim with no description', () {
+      expect(serverDisplayTag('alpha-node'), 'alpha-node');
+      expect(serverDisplayTag(''), '');
+      expect(serverDescriptionOf('alpha-node'), isNull);
+      expect(serverDescriptionOf(''), isNull);
+    });
+
+    test('ordinary Base64 with a Cyrillic payload decodes', () {
+      final String payload = base64.encode(utf8.encode('Описание сервера'));
+      final String tag = 'Название?serverDescription=$payload';
+      expect(serverDisplayTag(tag), 'Название');
+      expect(serverDescriptionOf(tag), 'Описание сервера');
+    });
+
+    test('unpadded Base64URL decodes like standard Base64', () {
+      final String payload = _base64UrlUnpadded(
+        base64.encode(utf8.encode('Описание сервера')),
+      );
+      final String tag = 'Node-1?serverDescription=$payload';
+      expect(serverDisplayTag(tag), 'Node-1');
+      expect(serverDescriptionOf(tag), 'Описание сервера');
+    });
+
+    test('the payload is cut at the first ampersand', () {
+      final String payload = base64.encode(utf8.encode('Описание'));
+      final String tag = 'Название?serverDescription=$payload&other=1';
+      expect(serverDisplayTag(tag), 'Название');
+      expect(serverDescriptionOf(tag), 'Описание');
+    });
+
+    test('empty payloads yield no description', () {
+      expect(serverDescriptionOf('Название?serverDescription='), isNull);
+      expect(serverDescriptionOf('Название?serverDescription=   '), isNull);
+      expect(
+        serverDescriptionOf('Название?serverDescription=&other=1'),
+        isNull,
+      );
+      // The bare-name display transform still applies to marker tags.
+      expect(serverDisplayTag('Название?serverDescription='), 'Название');
+    });
+
+    test('invalid payloads yield no description and never throw', () {
+      // Length % 4 == 1, with and without (unstrip-able) padding.
+      expect(serverDescriptionOf('N?serverDescription=A'), isNull);
+      expect(serverDescriptionOf('N?serverDescription=AAAAA'), isNull);
+      expect(serverDescriptionOf('N?serverDescription=AAAAA='), isNull);
+      // Characters outside both Base64 alphabets.
+      expect(serverDescriptionOf('N?serverDescription=Not!Base64@'), isNull);
+      // A mid-string "=" is not strip-able padding.
+      expect(serverDescriptionOf('N?serverDescription=AB=C'), isNull);
+      // Valid Base64 whose bytes are not well-formed UTF-8.
+      expect(
+        serverDescriptionOf(
+          'N?serverDescription=${base64.encode(const <int>[0xFF, 0xFE, 0xFB])}',
+        ),
+        isNull,
+      );
+    });
+
+    test('only the FIRST marker splits the name from the payload', () {
+      final String payload = base64.encode(utf8.encode('Описание'));
+      final String tag = 'Node?meta=1?serverDescription=$payload';
+      expect(serverDisplayTag(tag), 'Node?meta=1');
+      expect(serverDescriptionOf(tag), 'Описание');
+      // A second marker lives inside the FIRST payload: its bytes are not
+      // valid Base64, so there is no description but the name still cuts
+      // only at the first marker.
+      const String doubleMarker = 'A?serverDescription=x?serverDescription=y';
+      expect(serverDisplayTag(doubleMarker), 'A');
+      expect(serverDescriptionOf(doubleMarker), isNull);
+    });
   });
 
   group('ensureSelectedServer', () {

@@ -323,8 +323,10 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
             'server-selection-subscription-${entry.profile.id}',
           ),
           title: entry.profile.name,
+          // Display-only: the collapsed label never leaks the
+          // `?serverDescription=` marker or its Base64 payload.
           subtitle: context.l10n.serverSelectionGroupSubtitle(
-            _effectiveTagOf(entry),
+            serverDisplayTag(_effectiveTagOf(entry)),
             entry.servers.length,
           ),
           icon: Icons.rss_feed,
@@ -395,10 +397,12 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
         (BuildContext context) => _FlatGroupHeader(
           cardKey: const ValueKey<String>('server-selection-ungrouped'),
           title: context.l10n.serverSelectionUngrouped,
+          // Display-only: the collapsed label never leaks the
+          // `?serverDescription=` marker or its Base64 payload.
           subtitle: context.l10n.serverSelectionGroupSubtitle(
             activeOrdinary == null
                 ? context.l10n.groupsNothingSelected
-                : _effectiveTagOf(activeOrdinary),
+                : serverDisplayTag(_effectiveTagOf(activeOrdinary)),
             rows.length,
           ),
           icon: Icons.folder_open_outlined,
@@ -605,12 +609,18 @@ Widget _groupLeadingBadge(
 
 /// One selectable server row: check/circle leading icon (a server counts as
 /// selected only when its profile is ACTIVE and the tag matches its
-/// profile's effective pick), tag as the title, and an onTap that either
-/// invokes the supplied [onServerSelected] handler (which then owns
-/// persistence) or, by default, persists the pick through
+/// profile's effective pick), the clean display tag ([serverDisplayTag],
+/// marker and Base64 description payload stripped) as the title, and an
+/// onTap that either invokes the supplied [onServerSelected] handler (which
+/// then owns persistence) or, by default, persists the pick through
 /// [ProfilesController.selectServer] - which also makes the row's profile
 /// active for the next launch. Unawaited in both cases: persistence
 /// completes via the controllers' notifications.
+///
+/// The subtitle row places the decoded description
+/// ([serverDescriptionOf]) left and the protocol/pick label right; with no
+/// description the label is still flush right. Both halves render
+/// DISPLAY-ONLY strings: everything functional keys on the raw [ProfileServer.tag].
 class _ServerTile extends StatelessWidget {
   const _ServerTile({
     required this.profile,
@@ -650,6 +660,10 @@ class _ServerTile extends StatelessWidget {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final ServerDelayTestCallback? delayTest = onServerDelayTest;
+    // Display-only split of the raw tag: a clean title plus an optional
+    // decoded description. Selection, delay callbacks and every key below
+    // keep working on the RAW tag.
+    final String? description = serverDescriptionOf(server.tag);
     // No inner horizontal inset: the selected background covers the whole
     // server element. The parent card owns margin, radius and clipping.
     return ListTile(
@@ -666,18 +680,40 @@ class _ServerTile extends StatelessWidget {
         size: 22,
       ),
       title: Text(
-        server.tag,
+        serverDisplayTag(server.tag),
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
-      subtitle: Text(
-        subtitle,
-        overflow: TextOverflow.ellipsis,
-        style: textTheme.bodySmall?.copyWith(
-          color: colorScheme.onSurfaceVariant,
-        ),
+      subtitle: Row(
+        children: <Widget>[
+          if (description == null)
+            // No description: an expanded empty gap keeps the protocol
+            // subtitle flush right even on its own.
+            const Spacer()
+          else ...<Widget>[
+            Expanded(
+              child: Text(
+                description,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
       // Trailing delay controls only when this row is allowed to test:
       // the badge plus the network_check button, mirroring the Groups

@@ -20,13 +20,19 @@
 // rows while collapsed; the empty state (no servers anywhere) shows its own
 // title/hint; a LARGE subscription (hundreds of nodes) virtualizes its rows
 // in a bounded lazy inner list so only the visible window of rows builds,
-// while a small group keeps the plain inline rendering with no inner list.
+// while a small group keeps the plain inline rendering with no inner list;
+// and a `?serverDescription=` tag renders its clean title plus decoded
+// description with the protocol flush right (the raw marker/Base64 never
+// leaking into any label).
 //
 // No network or API calls: the harness never starts the engine, so
 // ConnectionController.client stays null.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
+import 'package:ghost_proxy/backend/clash_api_client.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/backend/server_selection.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
@@ -59,6 +65,20 @@ const String _ordinaryConfig =
     '{"type":"direct","tag":"direct"},'
     '{"type":"block","tag":"block-out"}],'
     '"route":{"final":"plain-solo"}}';
+
+/// A subscription server whose RAW tag carries the display marker plus a
+/// Base64 (UTF-8) description payload: what a decorated tag looks like.
+final String _describedServerTag =
+    'Название?serverDescription=${base64Encode(utf8.encode('Описание сервера'))}';
+
+/// The generated-profile shape reworked around [_describedServerTag] (the
+/// selector's first member) plus one marker-free sibling.
+final String _describedConfig =
+    '{"outbounds":['
+    '{"type":"selector","tag":"proxy","outbounds":["$_describedServerTag","subs-beta"]},'
+    '{"type":"vless","tag":"$_describedServerTag","server":"a.example","port":443},'
+    '{"type":"trojan","tag":"subs-beta","server":"b.example","port":8443}],'
+    '"route":{"final":"proxy"}}';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -116,6 +136,24 @@ void main() {
     await profiles.load();
   }
 
+  /// Seeds ONLY the described subscription profile and makes it active (so
+  /// its rows carry delay UI when a delay callback is supplied), ready for
+  /// the `?serverDescription=` rendering tests.
+  Future<void> seedDescribedSubscription() async {
+    await store.saveProfiles(<Profile>[
+      Profile(
+        id: 'sub-1',
+        name: 'NetSub',
+        remoteUrl: 'https://example.com/sub.json',
+        rawConfig: _describedConfig,
+        updatedAt: DateTime(2026, 1, 1),
+      ),
+    ]);
+    await store.saveActiveProfileId('sub-1');
+    profiles = ProfilesController(store: store);
+    await profiles.load();
+  }
+
   /// Pumps the real [GroupsPage] inside a fresh disconnected connection
   /// controller (client == null) and the en localizations.
   Future<void> pumpPicker(WidgetTester tester) async {
@@ -153,6 +191,9 @@ void main() {
     WidgetTester tester, {
     ServerSelectionCallback? onServerSelected,
     SubscriptionUpdateCallback? onSubscriptionUpdate,
+    Map<String, DelayResult> delayResults = const <String, DelayResult>{},
+    Set<String> testingDelays = const <String>{},
+    ServerDelayTestCallback? onServerDelayTest,
   }) async {
     final SettingsController settings = SettingsController(
       store: AppSettingsStore(preferences: preferences),
@@ -170,6 +211,9 @@ void main() {
             body: ServerSelectionView(
               onServerSelected: onServerSelected,
               onSubscriptionUpdate: onSubscriptionUpdate,
+              delayResults: delayResults,
+              testingDelays: testingDelays,
+              onServerDelayTest: onServerDelayTest,
             ),
           ),
         ),
@@ -490,6 +534,96 @@ void main() {
       expect(picks[1].$1.id, 'sub-1');
       expect(picks[1].$2.tag, 'subs-alpha');
       expect(reloaded.getProfile('sub-1')!.selectedServer, '');
+    },
+  );
+
+  testWidgets(
+    'a ?serverDescription tag renders the clean title, decoded description and a right-aligned protocol subtitle',
+    (WidgetTester tester) async {
+      final List<ProfileServer> delayTargets = <ProfileServer>[];
+      await seedDescribedSubscription();
+      await pumpBareView(
+        tester,
+        onServerDelayTest: (Profile profile, ProfileServer server) async {
+          delayTargets.add(server);
+        },
+      );
+
+      // The collapsed header label carries only the DISPLAY tag.
+      expect(find.text('Название - 2 servers'), findsOneWidget);
+      expect(find.textContaining('?serverDescription='), findsNothing);
+
+      await tester.tap(find.text('NetSub'));
+      await tester.pumpAndSettle();
+
+      // The row shows the clean name, the decoded description and the
+      // protocol - never the raw marker/Base64.
+      expect(find.text('Название'), findsOneWidget);
+      expect(find.text('Описание сервера'), findsOneWidget);
+      expect(find.text('vless'), findsOneWidget);
+      expect(find.text('trojan'), findsOneWidget);
+      expect(find.textContaining('?serverDescription='), findsNothing);
+
+      // Row structure of the described row: Expanded description + gap +
+      // right subtitle Text.
+      final Finder describedSubtitleRow = find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Row &&
+            widget.children.length == 3 &&
+            widget.children[0] is Expanded &&
+            widget.children[1] is SizedBox &&
+            widget.children[2] is Text,
+      );
+      expect(describedSubtitleRow, findsOneWidget);
+      final Rect describedSubtitle = tester.getRect(describedSubtitleRow);
+      final Rect description = tester.getRect(find.text('Описание сервера'));
+      final Rect protocol = tester.getRect(find.text('vless'));
+      // The description hugs the LEFT edge of the subtitle row and sits
+      // horizontally left of the protocol...
+      expect(description.left, closeTo(describedSubtitle.left, 2));
+      expect(description.right, lessThan(protocol.left));
+      // ... the protocol hugs the RIGHT edge: nothing renders right of it.
+      expect(protocol.right, closeTo(describedSubtitle.right, 2));
+
+      // The sibling WITHOUT a description shows only a gap + protocol
+      // subtitle row, and the protocol is still flush right.
+      final Finder plainSubtitleRow = find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Row &&
+            widget.children.length == 2 &&
+            widget.children[0] is Spacer &&
+            widget.children[1] is Text,
+      );
+      expect(plainSubtitleRow, findsOneWidget);
+      final Rect plainSubtitle = tester.getRect(plainSubtitleRow);
+      final Rect plainProtocol = tester.getRect(find.text('trojan'));
+      expect(plainProtocol.right, closeTo(plainSubtitle.right, 2));
+
+      // Delay-key identity: the button - and the fired callback - key on
+      // the RAW tag, not the display title.
+      final Finder delayButton = find.byKey(
+        ValueKey<String>('server-delay-sub-1-$_describedServerTag'),
+      );
+      expect(delayButton, findsOneWidget);
+      await tester.tap(delayButton);
+      await tester.pumpAndSettle();
+      expect(delayTargets, hasLength(1));
+      expect(delayTargets.single.tag, _describedServerTag);
+
+      // Selection identity: the DEFAULT persistence still stores the RAW
+      // tag - the display title is only what the label shows.
+      await tester.tap(find.text('Название'));
+      await tester.pumpAndSettle();
+      expect(
+        profiles.profiles
+            .singleWhere((Profile profile) => profile.id == 'sub-1')
+            .selectedServer,
+        _describedServerTag,
+      );
+      final ProfileStore reloaded = ProfileStore(preferences: preferences);
+      expect(reloaded.getProfile('sub-1')!.selectedServer, _describedServerTag);
+      // The header label still shows the display tag of the stored pick.
+      expect(find.text('Название - 2 servers'), findsOneWidget);
     },
   );
 
