@@ -15,6 +15,10 @@ String _base64UrlNoPad(String input) {
   return base64Url.encode(utf8.encode(input)).replaceAll('=', '');
 }
 
+/// A 64-hex-character dnstt public key (SHA-256 of "test").
+const String _dnsttKey =
+    '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+
 const String _amneziaIni =
     '[Interface]\n'
     'PrivateKey = AMNEZIAKEY\n'
@@ -722,6 +726,132 @@ void main() {
     });
   });
 
+  group('dnstt links', () {
+    test('dnstt share links are parsed', () {
+      final ParseResult result = parseSubscriptionContent(
+        'dnstt://203.0.113.2:5300?domain=t.example.com'
+        '&public_key=$_dnsttKey&transport=dot&sni=dns.example.com'
+        '&insecure=1&idle_timeout=90s&setup_timeout=5s#Tunnel',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'dnstt');
+      expect(proxy.name, 'Tunnel');
+      expect(proxy.isEndpoint, false);
+      final Map<String, Object?> outbound = proxy.outbound;
+      expect(outbound['type'], 'dnstt');
+      expect(outbound['tag'], 'Tunnel');
+      expect(outbound['server'], '203.0.113.2');
+      expect(outbound['server_port'], 5300);
+      expect(outbound['domain'], 't.example.com');
+      expect(outbound['public_key'], _dnsttKey);
+      expect(outbound['idle_timeout'], '90s');
+      expect(outbound['setup_timeout'], '5s');
+      expect(outbound['tls'], <String, Object?>{
+        'enabled': true,
+        'server_name': 'dns.example.com',
+        'insecure': true,
+      });
+    });
+
+    test('a minimal dnstt share link omits optional fields', () {
+      final ParseResult result = parseSubscriptionContent(
+        'dnstt://1.2.3.4?domain=t.example.com&public_key=$_dnsttKey#mini',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final Map<String, Object?> outbound = result.proxies.single.outbound;
+      expect(outbound['type'], 'dnstt');
+      expect(outbound['tag'], 'mini');
+      expect(outbound['server'], '1.2.3.4');
+      expect(outbound['domain'], 't.example.com');
+      expect(outbound['public_key'], _dnsttKey);
+      expect(outbound.containsKey('server_port'), isFalse);
+      expect(outbound.containsKey('transport'), isFalse);
+      expect(outbound.containsKey('tls'), isFalse);
+    });
+
+    test('a dnstt share link without public_key is rejected', () {
+      final ParseResult result = parseSubscriptionContent(
+        'dnstt://1.2.3.4:53?domain=t.example.com',
+      );
+
+      expect(result.proxies, isEmpty);
+      expect(result.warnings, anyElement(contains('public_key')));
+    });
+
+    test('a dnstt share link with an unknown transport is rejected', () {
+      final ParseResult result = parseSubscriptionContent(
+        'dnstt://1.2.3.4:53?domain=t.example.com'
+        '&public_key=$_dnsttKey&transport=quic',
+      );
+
+      expect(result.proxies, isEmpty);
+      expect(result.warnings, anyElement(contains('transport')));
+    });
+  });
+
+  group('ssh links', () {
+    test('ssh share links are parsed', () {
+      final ParseResult result = parseSubscriptionContent(
+        'ssh://tunnel:s3cret@203.0.113.2:2222?'
+        'private_key_path=/etc/sing-box/id_ed25519'
+        '&host_key_algorithm=ssh-ed25519'
+        '&cipher=aes128-gcm@openssh.com,chacha20-poly1305@openssh.com'
+        '&client_version=SSH-2.0-OpenSSH_9.6#Box',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'ssh');
+      expect(proxy.name, 'Box');
+      expect(proxy.isEndpoint, false);
+      final Map<String, Object?> outbound = proxy.outbound;
+      expect(outbound['type'], 'ssh');
+      expect(outbound['tag'], 'Box');
+      expect(outbound['server'], '203.0.113.2');
+      expect(outbound['server_port'], 2222);
+      expect(outbound['user'], 'tunnel');
+      expect(outbound['password'], 's3cret');
+      expect(outbound['private_key_path'], '/etc/sing-box/id_ed25519');
+      // A single-element list collapses to the plain string.
+      expect(outbound['host_key_algorithms'], 'ssh-ed25519');
+      expect(outbound['cipher'], <String>[
+        'aes128-gcm@openssh.com',
+        'chacha20-poly1305@openssh.com',
+      ]);
+      expect(outbound['client_version'], 'SSH-2.0-OpenSSH_9.6');
+      expect(outbound.containsKey('tls'), isFalse);
+    });
+
+    test('a minimal ssh share link omits optional fields', () {
+      final ParseResult result = parseSubscriptionContent('ssh://user@host');
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final Map<String, Object?> outbound = result.proxies.single.outbound;
+      expect(outbound['type'], 'ssh');
+      expect(outbound['tag'], 'host:22');
+      expect(outbound['server'], 'host');
+      expect(outbound['user'], 'user');
+      expect(outbound.containsKey('password'), isFalse);
+      expect(outbound.containsKey('server_port'), isFalse);
+    });
+
+    test('an ssh share link without a host is skipped', () {
+      final ParseResult result = parseSubscriptionContent(
+        'ssh://?user=user&password=pw',
+      );
+
+      expect(result.proxies, isEmpty);
+      expect(result.warnings, isNotEmpty);
+    });
+  });
+
   group('whole-text JSON', () {
     test('sing-box outbounds JSON is imported with tag fallback', () {
       const String text =
@@ -804,6 +934,63 @@ void main() {
       final Map<Object?, Object?> tls =
           proxy.outbound['tls']! as Map<Object?, Object?>;
       expect(tls['enabled'], true);
+    });
+
+    test('dnstt outbounds are imported without an unsupported warning', () {
+      const String text =
+          '{"outbounds":['
+          '{"type":"dnstt","tag":"Dnstt","server":"203.0.113.2",'
+          '"server_port":5300,"domain":"t.example.com",'
+          '"public_key":"$_dnsttKey","transport":"dot",'
+          '"idle_timeout":"2m","setup_timeout":"10s",'
+          '"tls":{"enabled":true,"server_name":"dns.example.com","insecure":true}'
+          '}]}';
+
+      final ParseResult result = parseSubscriptionContent(text);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'dnstt');
+      expect(proxy.name, 'Dnstt');
+      expect(proxy.isEndpoint, false);
+      expect(proxy.outbound['type'], 'dnstt');
+      expect(proxy.outbound['domain'], 't.example.com');
+      expect(proxy.outbound['public_key'], _dnsttKey);
+      expect(proxy.outbound['transport'], 'dot');
+      expect(proxy.outbound['idle_timeout'], '2m');
+      final Map<Object?, Object?> tls =
+          proxy.outbound['tls']! as Map<Object?, Object?>;
+      expect(tls['server_name'], 'dns.example.com');
+      expect(tls['insecure'], true);
+    });
+
+    test('ssh outbounds are imported without an unsupported warning', () {
+      const String text =
+          '{"outbounds":['
+          '{"type":"ssh","tag":"Ssh","server":"203.0.113.2",'
+          '"server_port":2222,"user":"tunnel","password":"s3cret",'
+          '"private_key_path":"/etc/sing-box/id_ed25519",'
+          '"host_key_algorithms":["ssh-ed25519"],'
+          '"cipher":"aes128-gcm@openssh.com",'
+          '"client_version":"SSH-2.0-OpenSSH_9.6"}'
+          ']}';
+
+      final ParseResult result = parseSubscriptionContent(text);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'ssh');
+      expect(proxy.name, 'Ssh');
+      expect(proxy.isEndpoint, false);
+      expect(proxy.outbound['type'], 'ssh');
+      expect(proxy.outbound['user'], 'tunnel');
+      expect(proxy.outbound['password'], 's3cret');
+      expect(proxy.outbound['private_key_path'], '/etc/sing-box/id_ed25519');
+      expect(proxy.outbound['host_key_algorithms'], <String>['ssh-ed25519']);
+      expect(proxy.outbound['cipher'], 'aes128-gcm@openssh.com');
+      expect(proxy.outbound['client_version'], 'SSH-2.0-OpenSSH_9.6');
     });
 
     test('a top-level "endpoints" list imports as endpoint proxies', () {

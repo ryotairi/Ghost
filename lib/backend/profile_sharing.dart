@@ -105,7 +105,9 @@ String? _outboundUri(Map<String, Object?> outbound) {
   final String type = '${outbound['type'] ?? ''}'.toLowerCase();
   final String server = '${outbound['server'] ?? ''}'.trim();
   final int? port = _int(outbound['server_port'] ?? outbound['port']);
-  if (server.isEmpty || port == null || port <= 0) return null;
+  if (server.isEmpty) return null;
+  final int sharePort = port ?? _defaultSharePort(type, outbound);
+  if (sharePort <= 0) return null;
   final String host = server.contains(':') ? '[$server]' : server;
   final String name = '${outbound['tag'] ?? type}'.trim();
   final Map<String, String> query = <String, String>{};
@@ -143,7 +145,7 @@ String? _outboundUri(Map<String, Object?> outbound) {
       final String credentials =
           '${outbound['method'] ?? ''}:${outbound['password'] ?? ''}';
       user = base64Url.encode(utf8.encode(credentials)).replaceAll('=', '');
-      return 'ss://$user@$host:$port${_query(query)}${_fragment(name)}';
+      return 'ss://$user@$host:$sharePort${_query(query)}${_fragment(name)}';
     case 'socks':
     case 'http':
       final String username = '${outbound['username'] ?? ''}';
@@ -154,13 +156,72 @@ String? _outboundUri(Map<String, Object?> outbound) {
       final String scheme = type == 'http' && _tlsEnabled(outbound)
           ? 'https'
           : type;
-      return '$scheme://$user$host:$port${_query(query)}${_fragment(name)}';
+      return '$scheme://$user$host:$sharePort'
+          '${_query(query)}${_fragment(name)}';
+    case 'dnstt':
+      final String domain = '${outbound['domain'] ?? ''}'.trim();
+      final String publicKey = '${outbound['public_key'] ?? ''}'.trim();
+      if (domain.isEmpty || publicKey.isEmpty) return null;
+      // dnstt never carries a `security` parameter; its insecure flag has its
+      // own `insecure=1` spelling.
+      query.remove('security');
+      if (query.remove('allowInsecure') != null) query['insecure'] = '1';
+      query['domain'] = domain;
+      query['public_key'] = publicKey;
+      if ('${outbound['transport'] ?? ''}'.trim().toLowerCase() == 'dot') {
+        query['transport'] = 'dot';
+      }
+      _put(query, 'idle_timeout', outbound['idle_timeout']);
+      _put(query, 'setup_timeout', outbound['setup_timeout']);
+      return 'dnstt://$host:$sharePort${_query(query)}${_fragment(name)}';
+    case 'ssh':
+      final String sshUser = '${outbound['user'] ?? ''}';
+      final String sshPassword = '${outbound['password'] ?? ''}';
+      user = sshUser.isEmpty
+          ? ''
+          : '${Uri.encodeComponent(sshUser)}:'
+                '${Uri.encodeComponent(sshPassword)}@';
+      _put(query, 'private_key_path', outbound['private_key_path']);
+      _put(query, 'private_key_passphrase', outbound['private_key_passphrase']);
+      _put(query, 'client_version', outbound['client_version']);
+      final String privateKey = _firstValue(outbound['private_key']);
+      if (privateKey.isNotEmpty) query['private_key'] = privateKey;
+      final String hostKey = _firstValue(outbound['host_key']);
+      if (hostKey.isNotEmpty) query['host_key'] = hostKey;
+      _putList(query, 'host_key_algorithm', outbound['host_key_algorithms']);
+      _putList(query, 'cipher', outbound['cipher']);
+      _putList(query, 'mac', outbound['mac']);
+      _putList(query, 'kex', outbound['kex_algorithm']);
+      return 'ssh://$user$host:$sharePort${_query(query)}${_fragment(name)}';
     default:
       return null;
   }
   if (user.isEmpty) return null;
-  return '$type://${Uri.encodeComponent(user)}@$host:$port'
+  return '$type://${Uri.encodeComponent(user)}@$host:$sharePort'
       '${_query(query)}${_fragment(name)}';
+}
+
+/// Engine default port for outbound types whose link form may omit the port;
+/// 0 for every type that requires an explicit `server_port`.
+int _defaultSharePort(String type, Map<String, Object?> outbound) {
+  switch (type) {
+    case 'ssh':
+      return 22;
+    case 'dnstt':
+      final String transport = '${outbound['transport'] ?? ''}'
+          .trim()
+          .toLowerCase();
+      return transport == 'dot' ? 853 : 53;
+    default:
+      return 0;
+  }
+}
+
+/// First element of a JSON list, or the value itself when it is a scalar;
+/// '' when absent.
+String _firstValue(Object? value) {
+  if (value is List && value.isNotEmpty) return '${value.first}';
+  return value == null ? '' : '$value';
 }
 
 void _addTlsAndTransport(
@@ -206,6 +267,16 @@ bool _tlsEnabled(Map<String, Object?> outbound) {
 
 void _put(Map<String, String> target, String key, Object? value) {
   if (value != null && '$value'.isNotEmpty) target[key] = '$value';
+}
+
+/// Like [_put], but joins JSON list values with `,` (e.g. cipher lists); a
+/// scalar value is written verbatim.
+void _putList(Map<String, String> target, String key, Object? value) {
+  if (value is List && value.isNotEmpty) {
+    target[key] = value.join(',');
+    return;
+  }
+  _put(target, key, value);
 }
 
 int? _int(Object? value) => value is int ? value : int.tryParse('$value');

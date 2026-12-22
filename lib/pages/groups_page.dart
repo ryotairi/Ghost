@@ -32,6 +32,10 @@ IconData proxyTypeIcon(String type) {
       return Icons.cloud_outlined;
     case 'slipstream':
       return Icons.dns_outlined;
+    case 'dnstt':
+      return Icons.dns_outlined;
+    case 'ssh':
+      return Icons.terminal;
     default:
       return Icons.public;
   }

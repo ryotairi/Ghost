@@ -93,6 +93,12 @@ const Set<String> _supportedTypes = <String>{
   // its domain/resolvers and tuning fields. TLS is mandatory and the
   // outbound is TCP-only.
   'slipstream',
+  // sing-box-extended native dnstt client outbound; imported verbatim with
+  // its domain/public_key/transport and tuning fields. TCP only; TLS is
+  // required only for transport "dot".
+  'dnstt',
+  // Built-in SSH outbound; carries TCP streams through an SSH session.
+  'ssh',
 };
 
 /// Endpoint types that import as proxies: sing-box-extended only supports
@@ -139,7 +145,8 @@ const Map<String, String> _typeAliases = <String, String>{
 /// - base64/base64url-encoded subscription blobs (padding is fixed up);
 /// - one share link per line: `vless`, `vmess`, `trojan`, `ss` (SIP002 and
 ///   legacy), `hysteria2`/`hy2`, `tuic`, `socks`, `http`/`https`,
-///   `wireguard`/`wg`/`awg`, AmneziaVPN `vpn`, `masque`, and `slipstream`.
+///   `wireguard`/`wg`/`awg`, AmneziaVPN `vpn`, `masque`, `slipstream`,
+///   `dnstt`, and `ssh`.
 ///
 /// WireGuard links (`wireguard`/`wg`/`awg`), Amnezia `vpn://` containers and
 /// wireguard JSON objects become ENDPOINT proxies ([ParsedProxy.isEndpoint]):
@@ -1096,6 +1103,10 @@ void _parseShareLink(
       _parseMasque(line, proxies, warnings);
     case 'slipstream':
       _parseSlipstream(line, proxies, warnings);
+    case 'dnstt':
+      _parseDnstt(line, proxies, warnings);
+    case 'ssh':
+      _parseSsh(line, proxies, warnings);
     case 'ssr':
       warnings.add('ssr share links are not supported; skipped.');
     default:
@@ -2330,28 +2341,7 @@ void _parseSlipstream(
     'handshake_timeout': <String>['handshake_timeout', 'handshake'],
     'idle_timeout': <String>['idle_timeout', 'idle'],
   };
-  for (final MapEntry<String, List<String>> aliases
-      in durationAliases.entries) {
-    String? raw;
-    for (final String alias in aliases.value) {
-      if (query.containsKey(alias)) {
-        raw = (query[alias] ?? '').trim();
-        break;
-      }
-    }
-    if (raw == null) {
-      continue;
-    }
-    if (_durationPattern.hasMatch(raw)) {
-      outbound[aliases.key] = raw;
-    } else if (int.tryParse(raw) != null) {
-      outbound[aliases.key] = '${raw}s';
-    } else {
-      warnings.add(
-        'slipstream "${aliases.key}" is not a valid duration; ignored.',
-      );
-    }
-  }
+  _applyDurationQuery(outbound, query, durationAliases, warnings, 'slipstream');
   final String sni = (query['sni'] ?? '').trim();
   final bool insecure = _isTruthy(query['insecure']);
   // The protocol requires TLS, so `enabled` is never omitted.
@@ -2361,6 +2351,203 @@ void _parseSlipstream(
     if (insecure) 'insecure': true,
   };
   proxies.add(ParsedProxy(name: name, type: 'slipstream', outbound: outbound));
+}
+
+/// Applies the duration parameters keyed by [aliases] to [outbound]: each key
+/// accepts alias parameters and the first alias present in [query] wins.
+/// Values matching [_durationPattern] are copied verbatim and bare integers
+/// gain an `s`; anything else is ignored with a
+/// `<label> "<key>" is not a valid duration; ignored.` warning.
+void _applyDurationQuery(
+  Map<String, Object?> outbound,
+  Map<String, String> query,
+  Map<String, List<String>> aliases,
+  List<String> warnings,
+  String label,
+) {
+  for (final MapEntry<String, List<String>> entry in aliases.entries) {
+    String? raw;
+    for (final String alias in entry.value) {
+      if (query.containsKey(alias)) {
+        raw = (query[alias] ?? '').trim();
+        break;
+      }
+    }
+    if (raw == null) {
+      continue;
+    }
+    if (_durationPattern.hasMatch(raw)) {
+      outbound[entry.key] = raw;
+    } else if (int.tryParse(raw) != null) {
+      outbound[entry.key] = '${raw}s';
+    } else {
+      warnings.add('$label "${entry.key}" is not a valid duration; ignored.');
+    }
+  }
+}
+
+/// dnstt links (format defined by this app; the dnstt outbound has no widely
+/// adopted share-link form):
+/// `dnstt://host[:port]?domain=zone&public_key=hex[&transport=dot|udp]`
+/// `[&sni=name][&insecure=1|allowInsecure=1][&idle_timeout=2m]`
+/// `[&setup_timeout=10s]#label`.
+///
+/// `domain` (alias `zone`) and `public_key` (alias `pubkey`) are required; a
+/// link without either is skipped with a warning. `transport` defaults to
+/// `udp` and only `udp`/`dot` are accepted. TLS is only emitted for `dot`
+/// (with `enabled: true`): `sni` and `insecure`/`allowInsecure` become that
+/// `tls` object there and are ignored for `udp`. Duration parameters -
+/// `idle_timeout`/`idle` and `setup_timeout`/`setup` - follow the
+/// [_applyDurationQuery] rules. The engine defaults the port to 53 (udp) and
+/// 853 (dot) when `port` is omitted, so the key is only written for an
+/// explicit port.
+void _parseDnstt(
+  String link,
+  List<ParsedProxy> proxies,
+  List<String> warnings,
+) {
+  final _Link? parts = _splitLink(link);
+  if (parts == null || parts.host.isEmpty) {
+    warnings.add('Skipped unparsable dnstt link: "${_snippet(link)}".');
+    return;
+  }
+  final Map<String, String> query = parts.query;
+  final String host = parts.host;
+  final String domain = (query['domain'] ?? query['zone'] ?? '').trim();
+  if (domain.isEmpty) {
+    warnings.add('Skipped dnstt link without "domain": "${_snippet(link)}".');
+    return;
+  }
+  final String publicKey = (query['public_key'] ?? query['pubkey'] ?? '')
+      .trim();
+  if (publicKey.isEmpty) {
+    warnings.add(
+      'Skipped dnstt link without "public_key": "${_snippet(link)}".',
+    );
+    return;
+  }
+  final String rawTransport = (query['transport'] ?? '').trim().toLowerCase();
+  final String transport = rawTransport.isEmpty ? 'udp' : rawTransport;
+  if (transport != 'udp' && transport != 'dot') {
+    warnings.add(
+      'dnstt transport "$transport" is not supported; link skipped.',
+    );
+    return;
+  }
+  final bool isDot = transport == 'dot';
+  final int port = parts.effectivePort(0);
+  final String name = _proxyName(
+    parts.fragment,
+    host,
+    port > 0 ? port : (isDot ? 853 : 53),
+  );
+  final Map<String, Object?> outbound = <String, Object?>{
+    'type': 'dnstt',
+    'tag': name,
+    'server': host,
+    if (port > 0) 'server_port': port,
+    'domain': domain,
+    'public_key': publicKey,
+  };
+  // Duration parameters; each key accepts alias parameters and the first
+  // alias present in the query wins.
+  const Map<String, List<String>> durationAliases = <String, List<String>>{
+    'idle_timeout': <String>['idle', 'idle_timeout'],
+    'setup_timeout': <String>['setup', 'setup_timeout'],
+  };
+  _applyDurationQuery(outbound, query, durationAliases, warnings, 'dnstt');
+  if (isDot) {
+    final String sni = (query['sni'] ?? '').trim();
+    final bool insecure =
+        _isTruthy(query['insecure']) || _isTruthy(query['allowInsecure']);
+    outbound['tls'] = <String, Object?>{
+      'enabled': true,
+      if (sni.isNotEmpty) 'server_name': sni,
+      if (insecure) 'insecure': true,
+    };
+  }
+  proxies.add(ParsedProxy(name: name, type: 'dnstt', outbound: outbound));
+}
+
+/// ssh links (format defined by this app; there is no widely adopted
+/// share-link form for ssh):
+/// `ssh://[user[:password]@]host[:port]?password=...&private_key=...`
+/// `&private_key_path=...&private_key_passphrase=...&host_key=...`
+/// `&host_key_algorithm=...&cipher=...&mac=...&kex=...`
+/// `&client_version=...` `#label`.
+///
+/// The userinfo carries `user` and `password` (split at the first `:`); a
+/// `password` query parameter is only used when the userinfo has none.
+/// `host_key_algorithms`/`host_key_algorithm`, `cipher`, `mac` and
+/// `kex_algorithm`/`kex` are comma lists: more than one element becomes a
+/// JSON list, a single element stays a plain string. No `tls` object is ever
+/// emitted. The engine defaults the port to 22 when `port` is omitted, so the
+/// key is only written for an explicit port.
+void _parseSsh(String link, List<ParsedProxy> proxies, List<String> warnings) {
+  final _Link? parts = _splitLink(link);
+  if (parts == null || parts.host.isEmpty) {
+    warnings.add('Skipped unparsable ssh link: "${_snippet(link)}".');
+    return;
+  }
+  final Map<String, String> query = parts.query;
+  final String host = parts.host;
+  final String userInfo = parts.userInfo;
+  String user = userInfo;
+  String password = '';
+  final int colon = userInfo.indexOf(':');
+  if (colon >= 0) {
+    user = userInfo.substring(0, colon);
+    password = userInfo.substring(colon + 1);
+  }
+  if (password.isEmpty) {
+    password = query['password'] ?? '';
+  }
+  final int port = parts.effectivePort(0);
+  final String name = _proxyName(parts.fragment, host, port > 0 ? port : 22);
+  final Map<String, Object?> outbound = <String, Object?>{
+    'type': 'ssh',
+    'tag': name,
+    'server': host,
+    if (port > 0) 'server_port': port,
+    if (user.isNotEmpty) 'user': user,
+    if (password.isNotEmpty) 'password': password,
+  };
+  for (final String key in const <String>[
+    'private_key',
+    'private_key_path',
+    'private_key_passphrase',
+    'host_key',
+    'client_version',
+  ]) {
+    final String value = (query[key] ?? '').trim();
+    if (value.isNotEmpty) {
+      outbound[key] = value;
+    }
+  }
+  const Map<String, List<String>> listAliases = <String, List<String>>{
+    'host_key_algorithms': <String>[
+      'host_key_algorithm',
+      'host_key_algorithms',
+    ],
+    'cipher': <String>['cipher'],
+    'mac': <String>['mac'],
+    'kex_algorithm': <String>['kex', 'kex_algorithm'],
+  };
+  for (final MapEntry<String, List<String>> entry in listAliases.entries) {
+    String? raw;
+    for (final String alias in entry.value) {
+      if (query.containsKey(alias)) {
+        raw = query[alias];
+        break;
+      }
+    }
+    final List<String> values = _splitList(raw);
+    if (values.isEmpty) {
+      continue;
+    }
+    outbound[entry.key] = values.length > 1 ? values : values.single;
+  }
+  proxies.add(ParsedProxy(name: name, type: 'ssh', outbound: outbound));
 }
 
 String _proxyName(String? fragment, String host, int port) {

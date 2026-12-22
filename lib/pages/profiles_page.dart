@@ -127,7 +127,7 @@ Future<void> _scanProfileQr(BuildContext context) async {
       value.startsWith('https://') ||
       RegExp(r'^happ://crypt(?:[1-5])?/', caseSensitive: false).hasMatch(value);
   final bool proxy = RegExp(
-    r'^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|tuic5|socks|socks4|socks5|http|https|wireguard|wg|awg|vpn|masque|slipstream)://',
+    r'^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|tuic5|socks|socks4|socks5|http|https|wireguard|wg|awg|vpn|masque|slipstream|dnstt|ssh)://',
     caseSensitive: false,
   ).hasMatch(value);
   if (!remote && !proxy) {
