@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import '../controllers/profiles_controller.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../utils/l10n.dart';
+import 'qr_scanner_page.dart';
 
 /// Source a new profile config can come from.
 enum _AddMode { remote, paste }
@@ -120,7 +122,17 @@ class _EmptyProfilesView extends StatelessWidget {
 /// dialog prefilled in remote or pasted mode. The add path remains the single
 /// place that fetches/decrypts/validates and persists profiles.
 Future<void> _scanProfileQr(BuildContext context) async {
-  final String? scanned = await scanQrCode();
+  if (!Platform.isAndroid) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.profilesScanUnsupported)),
+    );
+    return;
+  }
+  final String? scanned = await Navigator.of(context).push<String>(
+    MaterialPageRoute<String>(
+      builder: (BuildContext context) => const QrScannerPage(),
+    ),
+  );
   if (!context.mounted || scanned == null || scanned.isEmpty) return;
   final String value = scanned.trim();
   final bool remote =

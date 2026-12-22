@@ -69,10 +69,8 @@ flutter {
 // builds before the AAR exists; LibboxCore.kt binds to the classes
 // reflectively at runtime and reports libbox as unavailable without it.
 dependencies {
-    // Camera-free-permission Google Code Scanner UI (the scanner module is
-    // supplied by Google Play services) plus ZXing core for generating QR
-    // PNGs locally before Flutter displays/shares them.
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // ZXing core generates QR PNGs locally before Flutter displays/shares
+    // them; scanning happens inside the app through the camera.
     implementation("com.google.zxing:core:3.5.3")
     if (file("libs/libbox.aar").exists()) {
         implementation(files("libs/libbox.aar"))

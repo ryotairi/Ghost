@@ -46,6 +46,7 @@ dependencies:
   package_info_plus: ^10.2.2
   file_picker: ^13.6.3
   cryptography: ^2.9.0
+  qr_code_scanner_plus: ^2.5.0
 
 dev_dependencies:
   flutter_test:

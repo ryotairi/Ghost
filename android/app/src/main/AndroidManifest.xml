@@ -13,15 +13,13 @@
          (getInstalledApplications only lists visible apps; this app is
          sideloaded, so the QUERY_ALL_PACKAGES grant applies at install). -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+    <!-- In-app QR camera scanner (scan-to-profile-import). -->
+    <uses-permission android:name="android.permission.CAMERA"/>
 
     <application
         android:label="Ghost"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-        <!-- Ask Play services to pre-download the QR scanner module. -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="barcode_ui" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

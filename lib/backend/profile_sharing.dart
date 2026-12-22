@@ -10,18 +10,6 @@ import 'profile_store.dart';
 /// Native Android QR/share bridge registered by MainActivity.
 const MethodChannel _sharingChannel = MethodChannel('ghost_proxy/sharing');
 
-/// Scans one QR code with Android's system/Google scanner. Null means that
-/// the user cancelled or scanning is unavailable on this platform.
-Future<String?> scanQrCode() async {
-  try {
-    return (await _sharingChannel.invokeMethod<String>('scanQr'))?.trim();
-  } on MissingPluginException {
-    return null;
-  } on PlatformException {
-    return null;
-  }
-}
-
 /// Opens Android's standard text share sheet. Returns false when unavailable.
 Future<bool> shareText(String text) async {
   try {

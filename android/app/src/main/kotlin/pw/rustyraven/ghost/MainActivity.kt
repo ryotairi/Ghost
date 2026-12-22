@@ -11,9 +11,6 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.graphics.Bitmap
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.flutter.embedding.android.FlutterActivity
@@ -198,7 +195,6 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(messenger, SHARING_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "scanQr" -> scanQr(result)
                 "shareText" -> shareText(call.argument<String>("text"), result)
                 "qrPng" -> qrPng(
                     call.argument<String>("text"),
@@ -216,19 +212,6 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-    }
-
-    /** Opens Google Code Scanner, restricted to QR codes. No CAMERA runtime
-     * permission is needed because Play services owns the camera surface. */
-    private fun scanQr(result: MethodChannel.Result) {
-        val options = GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .enableAutoZoom()
-            .build()
-        GmsBarcodeScanning.getClient(this, options).startScan()
-            .addOnSuccessListener { barcode -> result.success(barcode.rawValue) }
-            .addOnCanceledListener { result.success(null) }
-            .addOnFailureListener { result.success(null) }
     }
 
     /** Opens Android's chooser for a plain-text profile/subscription link. */
