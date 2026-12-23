@@ -6,7 +6,7 @@
 
 ## What you get
 
-- **Subscription updates behind allowlists.** Using secret technology (Yandex Translate), you can refresh your subscription even when only allowlisted sites are reachable, and the subscription contents stay hidden from Yandex thanks to [our proxy that encrypts subscriptions](https://source.extera.xyz/rustyraven/ghost-subscription-server).
+- **Subscription updates behind allowlists.** Using [our top secret technologies](https://source.extera.xyz/rustyraven/ghost-subscription-server), you will be able to update any subscriptions from LTE networks (only relevant for Russia).
 - **See what the world sees.** One tap shows your public IP and the country you appear to connect from.
 - **All subscriptions in one place.** Paste a link, paste a config, or scan a QR code on Android. Refresh one subscription or all of them at once.
 - **Traffic and expiry at a glance.** If your provider reports them, Ghost shows how much you have used, how much is left and when the subscription ends.
