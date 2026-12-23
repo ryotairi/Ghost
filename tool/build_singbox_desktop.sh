@@ -69,9 +69,12 @@ fi
 mkdir -p "${OUT_DIR}"
 
 echo "[build_singbox_desktop] building with tags: ${TAGS}"
+# -trimpath rewrites the absolute paths Go embeds in the binary (build dir,
+# GOMODCACHE, /home/<user>/...) to module@version/... so the shipped engine
+# does not leak the build machine's layout.
 (
   cd "${SING_BOX_DIR}"
-  go build -tags "${TAGS}" -o "${OUT_PATH}" ./cmd/sing-box
+  go build -trimpath -tags "${TAGS}" -o "${OUT_PATH}" ./cmd/sing-box
 )
 
 chmod +x "${OUT_PATH}"
