@@ -28,7 +28,7 @@
 
 - **Android** — full VPN mode, split tunneling, QR code scanning.
 - **Linux** — TUN and “Proxy” modes. TUN requires root: when connecting, Ghost asks for your sudo password (you can also grant the binary `CAP_NET_ADMIN` once via `setcap`, then no password is needed).
-- **Windows** — TUN and “Proxy” modes. For TUN, run Ghost as administrator; “Proxy” works without elevation.
+- ~~**Windows** — TUN and “Proxy” modes. For TUN, run Ghost as administrator; “Proxy” works without elevation.~~ (Builds aren't provided yet)
 
 ## Privacy
 
