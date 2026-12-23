@@ -11,6 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import '../backend/app_settings.dart';
 import '../backend/clash_api_client.dart';
 import '../backend/config_merge.dart';
+import '../backend/connection_mode.dart';
+import '../backend/linux_elevation.dart';
+import '../backend/platform_capabilities.dart';
 import '../backend/profile_config_trust.dart';
 import '../backend/profile_store.dart';
 import '../backend/server_selection.dart';
@@ -44,9 +47,13 @@ class ConnectionController extends ChangeNotifier {
     this.singboxBinaryResolver = defaultSingboxBinaryPath,
     this.useVpnChannel = defaultUseVpnChannel,
     VpnBridge? vpnBridge,
+    PlatformCapabilities? capabilities,
+    this.linuxElevation = const LinuxElevationService(),
+    this.linuxCleanup = const LinuxSingboxCleanup(),
     this.apiReadinessTimeout = const Duration(seconds: 15),
     this.vpnStatusPollInterval = const Duration(seconds: 2),
-  }) : _vpnBridgeOverride = vpnBridge {
+  }) : _vpnBridgeOverride = vpnBridge,
+       capabilities = capabilities ?? PlatformCapabilities.current {
     // Drain the native libbox log stream from app startup (not only after
     // Connect): early setup lines - config parse, inbound/tun, DNS - are the
     // ones that matter when a tunnel never comes up. Lines emitted before
@@ -89,6 +96,23 @@ class ConnectionController extends ChangeNotifier {
   /// Returns true when connect/stop must go through the platform VPN
   /// bridge (Android) instead of the desktop sing-box subprocess.
   final VpnChannelPredicate useVpnChannel;
+
+  /// Platform capabilities that select the connection shaping (TUN vs proxy)
+  /// and the Linux TUN hints. Injectable so tests can force a platform.
+  final PlatformCapabilities capabilities;
+
+  /// Resolves how Linux TUN mode spawns sing-box (direct / sudo). Injectable
+  /// so tests can script `id`/`getcap`/`sudo` answers.
+  final LinuxElevationService linuxElevation;
+
+  /// Stops orphaned sing-box processes from an earlier Linux app run before
+  /// a new one is spawned. Injectable for tests.
+  final LinuxSingboxCleanup linuxCleanup;
+
+  /// Password prompt used when Linux TUN mode needs sudo without cached
+  /// credentials. Wired by the UI shell (see `GhostShell`); returning null
+  /// cancels the connect, because TUN cannot start without root.
+  LinuxPasswordPrompt? linuxPasswordPrompt;
 
   /// Test-injected bridge; null means "create the platform bridge lazily
   /// on Android".
@@ -198,6 +222,17 @@ class ConnectionController extends ChangeNotifier {
 
   AppSettings get settings => _settings.settings;
 
+  /// The connection mode the next connect will use: the persisted setting
+  /// normalized against [capabilities] (platforms without a tun path always
+  /// run proxy mode).
+  ConnectionMode get connectionMode =>
+      capabilities.effectiveMode(_settings.settings.mode);
+
+  /// Whether the next connect captures traffic through a tun inbound.
+  /// False in proxy mode (and on platforms without tun support): only the
+  /// local proxy inbounds run.
+  bool get usesTun => connectionMode == ConnectionMode.tun;
+
   // Connection lifecycle -------------------------------------------------
 
   /// Brings the tunnel up: writes the active profile config to disk, spawns
@@ -252,12 +287,59 @@ class ConnectionController extends ChangeNotifier {
       if (generation != _generation) {
         return;
       }
+      // Linux TUN needs root (or CAP_NET_ADMIN on the binary): resolve how
+      // sing-box must be spawned. When sudo has no cached credentials the
+      // user's password is requested through [linuxPasswordPrompt]; a
+      // cancelled prompt throws and NOTHING is spawned.
+      LinuxElevationPlan? elevation;
+      if (capabilities.isLinux && usesTun) {
+        elevation = await linuxElevation.plan(
+          binaryPath: binaryPath,
+          passwordPrompt: _requestLinuxPassword,
+        );
+        if (generation != _generation) {
+          return;
+        }
+        _logs.append(
+          type: 'info',
+          payload: 'Linux TUN privileges: ${elevation.reason}',
+        );
+      }
+      // Kill an orphaned sing-box from a previous app run BEFORE spawning a
+      // new one. Otherwise the old process can keep the Clash API port alive
+      // without a tun interface, and the readiness poll below would happily
+      // adopt that stale API while the new (elevated) engine never starts.
+      if (capabilities.isLinux) {
+        final List<int> stale = await linuxCleanup.stopStale(
+          configPath: configPath,
+          elevation: elevation,
+        );
+        if (generation != _generation) {
+          return;
+        }
+        if (stale.isNotEmpty) {
+          _logs.append(
+            type: 'info',
+            payload: 'stopped stale sing-box processes: ${stale.join(', ')}',
+          );
+          await _waitForStaleClashApi();
+          if (generation != _generation) {
+            return;
+          }
+        }
+      }
       final SingboxProcess process = SingboxProcess(
         binaryPath: binaryPath,
         configPath: configPath,
-        workDir: workDir,
+        // Keep an elevated engine's cache/state out of the unprivileged
+        // workDir: a root-owned cache.db would otherwise break a later
+        // direct (proxy-mode or CAP_NET_ADMIN) start.
+        workDir: elevation?.elevated == true ? '$workDir-root' : workDir,
         onLog: _logs.appendProcessLine,
         onExit: _handleProcessExit,
+        launcherExecutable: elevation?.executable,
+        launcherArguments: elevation?.arguments ?? const <String>[],
+        stdinSecret: elevation?.stdinSecret,
       );
       _process = process;
       await process.start();
@@ -321,7 +403,7 @@ class ConnectionController extends ChangeNotifier {
       );
       _notifySafely();
     } catch (error) {
-      await _fail(generation, '$error');
+      await _fail(generation, _withTunHint('$error'));
     }
   }
 
@@ -353,6 +435,36 @@ class ConnectionController extends ChangeNotifier {
   }
 
   // Internals -----------------------------------------------------------
+
+  /// Appends the Linux TUN permission hint to [message] when a desktop
+  /// connect failed in tun mode on Linux.
+  ///
+  /// Creating a tun interface and installing routes needs CAP_NET_ADMIN,
+  /// which a regular user process does not have. The hint names the exact
+  /// one-time command that grants the capability to the binary, so the
+  /// Logs page/error card carries the fix instead of a bare
+  /// "operation not permitted".
+  String _withTunHint(String message) {
+    if (!capabilities.isLinux || !usesTun) {
+      return message;
+    }
+    final String binary = singboxBinaryResolver() ?? 'sing-box';
+    return '$message\n'
+        'TUN mode on Linux needs root: allow the sudo prompt when '
+        'connecting, run the app as root, or grant the binary CAP_NET_ADMIN '
+        'once (sudo setcap cap_net_admin,cap_net_raw+ep $binary).';
+  }
+
+  /// Invokes the UI-wired [linuxPasswordPrompt]; a missing prompt behaves
+  /// like a cancellation (null), so a Linux TUN connect without any UI
+  /// wiring fails with the elevation error instead of hanging on sudo.
+  Future<String?> _requestLinuxPassword() {
+    final LinuxPasswordPrompt? prompt = linuxPasswordPrompt;
+    if (prompt == null) {
+      return Future<String?>.value();
+    }
+    return prompt();
+  }
 
   Future<void> _fail(int generation, String message) async {
     if (generation != _generation) {
@@ -637,7 +749,12 @@ class ConnectionController extends ChangeNotifier {
       if (generation != _generation) {
         return; // Stopped while preparing; stop() already cleaned up.
       }
-      _logs.append(type: 'info', payload: 'starting VPN service tunnel');
+      _logs.append(
+        type: 'info',
+        payload: usesTun
+            ? 'starting VPN service tunnel'
+            : 'starting local proxy service (proxy mode)',
+      );
       // Mark bridge ownership BEFORE the native start resolves: a stop()
       // racing the in-flight start must still tear the tunnel down.
       _vpnStoppedHere = true;
@@ -645,7 +762,10 @@ class ConnectionController extends ChangeNotifier {
       // lands on libbox's first setup per process; the streamed log events
       // carried by [logStream] are leveled and always delivered.
       final bool debugLog = _settings.settings.logLevel == 'debug';
-      await vpnBridge.start(config, debugLog: debugLog);
+      // Proxy mode sends a config without a tun inbound: the native side
+      // skips the VPN consent flow and the box only opens the local proxy
+      // inbounds. TUN mode keeps the consent + openTun path.
+      await vpnBridge.start(config, debugLog: debugLog, useTun: usesTun);
       if (generation != _generation) {
         // Stopped while the native side was starting; stop() already
         // asked the bridge to stop via _teardown.
@@ -671,7 +791,10 @@ class ConnectionController extends ChangeNotifier {
       // already up) - totals/rates simply stay at 0 and Groups/Connections
       // keep their "not connected" placeholders.
       unawaited(_attachClashApi(generation));
-      _logs.append(type: 'info', payload: 'VPN tunnel connected');
+      _logs.append(
+        type: 'info',
+        payload: usesTun ? 'VPN tunnel connected' : 'proxy service connected',
+      );
       _notifySafely();
     } on PlatformException catch (error) {
       await _fail(
@@ -893,6 +1016,42 @@ class ConnectionController extends ChangeNotifier {
     }
   }
 
+  /// Waits until a just-killed stale engine stops answering the configured
+  /// Clash API. If it keeps answering, the cleanup failed (for example the
+  /// process belongs to root) and starting another engine would either fight
+  /// over the port or make the UI attach to the wrong process, so the
+  /// connect is aborted with an explicit error instead.
+  Future<void> _waitForStaleClashApi() async {
+    final AppSettings appSettings = _settings.settings;
+    final String secret = appSettings.clashSecret;
+    final ClashApiClient probe = ClashApiClient(
+      baseUrl: appSettings.clashApiUrl,
+      secret: secret.isEmpty ? null : secret,
+    );
+    try {
+      final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (true) {
+        bool answered = false;
+        try {
+          await probe.getVersion().timeout(const Duration(milliseconds: 500));
+          answered = true;
+        } catch (_) {
+          // Connection refused/reset/timeout: the old API is gone.
+          return;
+        }
+        if (answered && DateTime.now().isAfter(deadline)) {
+          throw StateError(
+            'An older sing-box process is still answering at '
+            '${appSettings.clashApiUrl}. Stop it and reconnect.',
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } finally {
+      await probe.close();
+    }
+  }
+
   Future<void> _pollUntilReady(ClashApiClient client, int generation) async {
     const Duration interval = Duration(milliseconds: 300);
     final DateTime deadline = DateTime.now().add(apiReadinessTimeout);
@@ -980,16 +1139,16 @@ class ConnectionController extends ChangeNotifier {
   /// `ghost-prof-...` tags (injectRouteProfileOutbounds), the user's dns
   /// servers/strategy injected when the profile has no `dns` section of its
   /// own, and the
-  /// Android VPN shaping applied via [ensureAndroidVpnConfig] (a tun
-  /// inbound plus `route.auto_detect_interface: true`, the split-tunnel
-  /// package filters ALWAYS written into the injected tun entry - the
-  /// app's own package is always excluded from the tunnel, with the user's
-  /// mode and package list adding their filter on top, the user's routing
-  /// rules prepended to `route.rules`, and the
-  /// sniffer setting applied as a `{"action": "sniff"}` route rule
-  /// prepended above them - the 1.12+ replacement for the legacy inbound
-  /// `sniff` field removed in sing-box 1.13), the
-  /// desktop write path plus those Android injections. As the FINAL pure
+  /// connection-mode shaping applied via [ensureConnectionConfig]. In TUN
+  /// mode that is a tun inbound plus `route.auto_detect_interface: true`
+  /// (on Android with the split-tunnel package filters ALWAYS written into
+  /// the injected tun entry - the app's own package is always excluded from
+  /// the tunnel, with the user's mode and package list adding their filter
+  /// on top); in proxy mode no tun is injected and only the local inbounds
+  /// run. Both modes get the user's routing rules prepended to
+  /// `route.rules` and the sniffer setting applied as a `{"action":
+  /// "sniff"}` route rule above them (the 1.12+ replacement for the legacy
+  /// inbound `sniff` field removed in sing-box 1.13). As the FINAL pure
   /// config transformation the persisted WARP exit setting is applied
   /// (ensureWarpConfig): when warp.enabled && warp.configured, every
   /// proxied target - including the route rules just emitted above - is
@@ -1005,9 +1164,7 @@ class ConnectionController extends ChangeNotifier {
   /// opens the VPN interface when the config contains a tun inbound, so
   /// profiles without one would start with no tunnel, and
   /// `auto_detect_interface` wires the socket-protect callback that keeps
-  /// outbound dials from looping back into the tun. Desktop keeps its
-  /// plain config: a desktop tun inbound needs root and is out of scope
-  /// (its routing rules still apply via `ensureUserRouteRules`).
+  /// outbound dials from looping back into the tun.
   String _buildActiveConfig(Profile profile) {
     final AppSettings appSettings = _settings.settings;
     final (
@@ -1026,10 +1183,12 @@ class ConnectionController extends ChangeNotifier {
       rules: appSettings.routingRules,
     );
     return ensureWarpConfig(
-      ensureAndroidVpnConfig(
+      ensureConnectionConfig(
         config,
         dnsServers: appSettings.dnsServers,
         dnsStrategy: appSettings.dnsStrategy,
+        tun: usesTun,
+        android: capabilities.supportsSplitTunnel,
         tunStack: appSettings.tunStack,
         splitTunnelMode: appSettings.splitTunnelMode,
         splitTunnelPackages: appSettings.splitTunnelPackages,
@@ -1049,29 +1208,31 @@ class ConnectionController extends ChangeNotifier {
       '${support.path}${Platform.pathSeparator}active_profile.json',
     );
     final AppSettings appSettings = _settings.settings;
-    // Desktop write path: unlike the Android VPN path this is NOT a
-    // full ensureAndroidVpnConfig - tun needs root on desktop - but the
-    // user's dns settings are applied all the same: the settings-driven
-    // section (ensureDnsSection) ALWAYS REPLACES the profile-carried `dns`
-    // section in full (servers, rules and strategy alike) - not only when
-    // the profile has none; a bare implicit Go resolver is exactly what
-    // the DNS card exists to replace with specific servers/strategy. The
-    // profile's persisted per-server selection (ensureSelectedServer) runs
-    // on the merged raw config FIRST - before normalizeInbounds and the
-    // injection below, and long before the final WARP transform - mirroring
-    // the Android VPN path: the `proxy` selector's `default` (or the
-    // `route.final` of a custom config) carries the picked server. The
-    // xhttp/splithttp padding repair (ensureXhttpPadding) is the FIRST
-    // chain step on the merged raw config - rawConfig is a one-time
-    // snapshot and profiles imported before the transport default existed
-    // fail sing-box's config parse otherwise. Then the user's
-    // routing rules are prepended to `route.rules` the same way (their
-    // `package_name` matchers only take effect on Android; domain/ip/port
-    // rules apply identically here). The sniffer setting is applied on top
-    // as a prepended `{"action": "sniff"}` route rule (ensureSniffRule) -
-    // applied LAST so it lands at index 0 above the hijack rule, which is
-    // fine because `sniff` action rules are non-terminating. Rules naming
-    // another saved profile
+    // Desktop write path: the shared ensureConnectionConfig shaping is
+    // applied here too. In proxy mode it adds the settings-driven dns
+    // section and the routing/sniff/hijack rules without a tun inbound; in
+    // tun mode (Linux only - windows/macOS fall back to proxy via
+    // capabilities) it additionally injects the tun inbound and
+    // `route.auto_detect_interface`. The user's dns settings ALWAYS REPLACE
+    // the profile-carried `dns` section in full (servers, rules and
+    // strategy alike) - not only when the profile has none; a bare implicit
+    // Go resolver is exactly what the DNS card exists to replace with
+    // specific servers/strategy. The profile's persisted per-server
+    // selection (ensureSelectedServer) runs on the merged raw config FIRST
+    // - before normalizeInbounds and the injection below, and long before
+    // the final WARP transform - mirroring the Android VPN path: the
+    // `proxy` selector's `default` (or the `route.final` of a custom config)
+    // carries the picked server. The xhttp/splithttp padding repair
+    // (ensureXhttpPadding) is the FIRST chain step on the merged raw config
+    // - rawConfig is a one-time snapshot and profiles imported before the
+    // transport default existed fail sing-box's config parse otherwise.
+    // Then the user's routing rules are prepended to `route.rules` the same
+    // way (their `package_name` matchers only take effect on Android;
+    // domain/ip/port rules apply identically here). The sniffer setting is
+    // applied on top as a prepended `{"action": "sniff"}` route rule
+    // (ensureSniffRule) - applied LAST so it lands at index 0 above the
+    // hijack rule, which is fine because `sniff` action rules are
+    // non-terminating. Rules naming another saved profile
     // additionally get that profile's outbounds injected behind retagged
     // `ghost-prof-...` tags first (injectRouteProfileOutbounds). As the
     // FINAL transform (after the dns section) the persisted WARP exit is
@@ -1099,20 +1260,18 @@ class ConnectionController extends ChangeNotifier {
       rules: appSettings.routingRules,
     );
     final String config = ensureWarpConfig(
-      ensureDnsSection(
-        ensureSniffRule(
-          ensureDnsHijack(
-            ensureUserRouteRules(
-              injected,
-              appSettings.routingRules,
-              profileOutboundTags: routeProfileTags,
-            ),
-            dnsHijack: appSettings.dnsHijack,
-          ),
-          sniff: appSettings.sniffEnabled,
-        ),
+      ensureConnectionConfig(
+        injected,
         dnsServers: appSettings.dnsServers,
         dnsStrategy: appSettings.dnsStrategy,
+        tun: usesTun,
+        // Desktop/Linux: no Android package filters even in tun mode.
+        android: false,
+        tunStack: appSettings.tunStack,
+        routingRules: appSettings.routingRules,
+        routeProfileTags: routeProfileTags,
+        sniff: appSettings.sniffEnabled,
+        dnsHijack: appSettings.dnsHijack,
       ),
       warp: appSettings.warp,
       routingRules: appSettings.routingRules,
@@ -1136,6 +1295,18 @@ class ConnectionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Immediately stops the desktop sing-box subprocess when the app itself
+  /// shuts down. Unlike [stop] this deliberately does no async work before
+  /// the kill: the Flutter engine may exit right after the lifecycle event.
+  /// Android does NOT use this - its foreground tunnel is meant to outlive
+  /// the UI.
+  void shutdown() {
+    final SingboxProcess? process = _process;
+    if (process != null) {
+      unawaited(process.stop());
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1156,14 +1327,28 @@ class ConnectionController extends ChangeNotifier {
     _profiles.removeListener(_onProfilesChanged);
     _logs.detachClient();
     _client?.close();
+    // A desktop sing-box is a CHILD of this app: never orphan it when the
+    // UI goes away. stop() sends SIGTERM before its first await, so even an
+    // engine shutdown right after dispose still kills the process (and sudo
+    // relays the signal to an elevated sing-box).
+    final SingboxProcess? process = _process;
     _process = null;
+    if (process != null) {
+      unawaited(process.stop());
+    }
     super.dispose();
   }
 }
 
 /// Locates a sing-box binary next to the app or repository without any
-/// runtime dependency on tooling. Checks `assets/singbox/sing-box-<os>-<arch>`
-/// under the current working directory and the executable directory.
+/// runtime dependency on tooling. Checks, in order:
+/// - `$GHOST_SINGBOX`, when set to an existing file (handy for local
+///   builds and for pointing at a binary with `CAP_NET_ADMIN`);
+/// - `assets/singbox/sing-box-<os>-<arch>` under the current working
+///   directory and the executable directory (repository/dev runs);
+/// - the Flutter asset bundle directory of a packaged desktop build
+///   (`data/flutter_assets` on Linux/Windows, the App.framework resources on
+///   macOS).
 String? defaultSingboxBinaryPath() {
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     final String os = Platform.isWindows
@@ -1172,10 +1357,32 @@ String? defaultSingboxBinaryPath() {
         ? 'macos'
         : 'linux';
     final String suffix = Platform.isWindows ? '.exe' : '';
+    final String? override = Platform.environment['GHOST_SINGBOX']?.trim();
+    if (override != null &&
+        override.isNotEmpty &&
+        File(override).existsSync()) {
+      return override;
+    }
     final String executableDir = File(Platform.resolvedExecutable).parent.path;
     final List<String> baseDirectories = <String>[
       Directory.current.path,
       executableDir,
+      // Packaged desktop builds ship the Flutter assets inside the bundle.
+      if (!Platform.isMacOS)
+        <String>[
+          executableDir,
+          'data',
+          'flutter_assets',
+        ].join(Platform.pathSeparator),
+      if (Platform.isMacOS)
+        <String>[
+          executableDir,
+          '..',
+          'Frameworks',
+          'App.framework',
+          'Resources',
+          'flutter_assets',
+        ].join(Platform.pathSeparator),
     ];
     for (final String base in baseDirectories) {
       for (final String arch in const <String>['amd64', 'arm64']) {

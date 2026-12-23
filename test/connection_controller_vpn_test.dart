@@ -23,8 +23,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
+import 'package:ghost_proxy/backend/connection_mode.dart';
+import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/backend/vpn_service_bridge.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
 import 'package:ghost_proxy/controllers/logs_controller.dart';
@@ -96,16 +97,24 @@ class FakeVpnBridge implements VpnBridge {
 
   /// The `debugLog` value of every [start] call, in order.
   final List<bool> startedDebugFlags = <bool>[];
+
+  /// The `useTun` value of every [start] call, in order.
+  final List<bool> startedUseTun = <bool>[];
   int stopCalls = 0;
   int statusCalls = 0;
 
   @override
-  Future<void> start(String config, {bool debugLog = false}) async {
+  Future<void> start(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  }) async {
     if (startError != null) {
       throw startError!;
     }
     startedConfigs.add(config);
     startedDebugFlags.add(debugLog);
+    startedUseTun.add(useTun);
   }
 
   @override
@@ -516,6 +525,81 @@ void main() {
       );
       expect(inbound['type'], 'tun');
       expect(inbound['stack'], 'system');
+      await controller.stop();
+    });
+
+    test(
+      'proxy mode sends a tun-less config and skips the VPN tunnel',
+      () async {
+        final FakeVpnBridge bridge = FakeVpnBridge(
+          answers: <String>[VpnStatus.connecting, VpnStatus.connected],
+        );
+        final (
+          ConnectionController controller,
+          ProfilesController profiles,
+          LogsController _,
+        ) = await buildController(
+          bridge: bridge,
+          useVpnChannel: () => true,
+          seedSettingsJson: jsonEncode(<String, Object?>{
+            'connectionMode': 'proxy',
+          }),
+        );
+        expect(controller.settings.connectionMode, 'proxy');
+        expect(controller.connectionMode, ConnectionMode.proxy);
+        expect(controller.usesTun, isFalse);
+        await addActiveProfile(profiles);
+
+        await controller.start();
+
+        expect(controller.status, ConnectionStatus.connected);
+        // The bridge is told proxy mode, so the native side skips the VPN
+        // consent dialog and never establishes a tun.
+        expect(bridge.startedUseTun.single, isFalse);
+        final String config = bridge.startedConfigs.single;
+        expect(config, contains('"mixed-in"'));
+        final List<Object?> inbounds = _decode(config)['inbounds']! as List;
+        expect(
+          inbounds.any(
+            (Object? entry) => entry is Map && entry['type'] == 'tun',
+          ),
+          isFalse,
+        );
+        // No tun means the socket-protect route flag is not forced.
+        final Map<String, Object?> route = Map<String, Object?>.from(
+          _decode(config)['route']! as Map,
+        );
+        expect(route.containsKey('auto_detect_interface'), isFalse);
+        // The sniffer still applies in proxy mode.
+        expect((route['rules']! as List).first, <String, Object?>{
+          'action': 'sniff',
+        });
+        await controller.stop();
+      },
+    );
+
+    test('TUN mode (default) asks the bridge for the VPN tunnel', () async {
+      final FakeVpnBridge bridge = FakeVpnBridge(
+        answers: <String>[VpnStatus.connecting, VpnStatus.connected],
+      );
+      final (
+        ConnectionController controller,
+        ProfilesController profiles,
+        LogsController _,
+      ) = await buildController(
+        bridge: bridge,
+        useVpnChannel: () => true,
+      );
+      expect(controller.settings.connectionMode, 'tun');
+      expect(controller.connectionMode, ConnectionMode.tun);
+      expect(controller.usesTun, isTrue);
+      await addActiveProfile(profiles);
+
+      await controller.start();
+
+      expect(controller.status, ConnectionStatus.connected);
+      expect(bridge.startedUseTun.single, isTrue);
+      expect(bridge.startedConfigs.single, contains('"tun-in"'));
       await controller.stop();
     });
 
@@ -961,83 +1045,79 @@ void main() {
       },
     );
 
-    test(
-      'the stop echo trailing a profile-switch restart does not tear the '
-      'new tunnel down',
-      () async {
-        // The native stop handler posts its `stopping`/`disconnected` pair
-        // asynchronously, so the echo of the restart's stop() can arrive
-        // AFTER the fresh start() already reached 'connected': confirming
-        // against the platform mirror must keep the new tunnel alive.
-        final StreamController<String> statusSink = StreamController<String>(
-          sync: true,
-        );
-        addTearDown(statusSink.close);
-        // One 'connecting' feeds the construction-time status query (no
-        // adoption); both start() polls then see 'connected' (the last
-        // answer repeats), so the mirror always reports a live tunnel.
-        final FakeVpnBridge bridge = FakeVpnBridge(
-          answers: <String>[VpnStatus.connecting, VpnStatus.connected],
-          statusSink: statusSink,
-        );
-        final (
-          ConnectionController controller,
-          ProfilesController profiles,
-          LogsController logs,
-        ) = await buildController(
-          bridge: bridge,
-          useVpnChannel: () => true,
-        );
-        await profiles.addProfile(name: 'first', rawConfig: _firstRawConfig);
-        // The default id factory derives ids from microsecond timestamps;
-        // keep the two adds apart so the ids cannot collide.
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-        final Profile second = await profiles.addProfile(
-          name: 'second',
-          rawConfig: _secondRawConfig,
-        );
+    test('the stop echo trailing a profile-switch restart does not tear the '
+        'new tunnel down', () async {
+      // The native stop handler posts its `stopping`/`disconnected` pair
+      // asynchronously, so the echo of the restart's stop() can arrive
+      // AFTER the fresh start() already reached 'connected': confirming
+      // against the platform mirror must keep the new tunnel alive.
+      final StreamController<String> statusSink = StreamController<String>(
+        sync: true,
+      );
+      addTearDown(statusSink.close);
+      // One 'connecting' feeds the construction-time status query (no
+      // adoption); both start() polls then see 'connected' (the last
+      // answer repeats), so the mirror always reports a live tunnel.
+      final FakeVpnBridge bridge = FakeVpnBridge(
+        answers: <String>[VpnStatus.connecting, VpnStatus.connected],
+        statusSink: statusSink,
+      );
+      final (
+        ConnectionController controller,
+        ProfilesController profiles,
+        LogsController logs,
+      ) = await buildController(
+        bridge: bridge,
+        useVpnChannel: () => true,
+      );
+      await profiles.addProfile(name: 'first', rawConfig: _firstRawConfig);
+      // The default id factory derives ids from microsecond timestamps;
+      // keep the two adds apart so the ids cannot collide.
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      final Profile second = await profiles.addProfile(
+        name: 'second',
+        rawConfig: _secondRawConfig,
+      );
 
-        await controller.start();
-        expect(controller.status, ConnectionStatus.connected);
-        expect(bridge.startedConfigs, hasLength(1));
+      await controller.start();
+      expect(controller.status, ConnectionStatus.connected);
+      expect(bridge.startedConfigs, hasLength(1));
 
-        // Switch the ACTIVE profile: the controller stops the old tunnel
-        // and starts a new one straight away.
-        await profiles.setActiveProfile(second.id);
-        await _until(
-          () =>
-              bridge.startedConfigs.length == 2 &&
-              controller.status == ConnectionStatus.connected,
-        );
+      // Switch the ACTIVE profile: the controller stops the old tunnel
+      // and starts a new one straight away.
+      await profiles.setActiveProfile(second.id);
+      await _until(
+        () =>
+            bridge.startedConfigs.length == 2 &&
+            controller.status == ConnectionStatus.connected,
+      );
 
-        expect(controller.status, ConnectionStatus.connected);
-        expect(controller.error, isNull);
-        expect(bridge.startedConfigs.last, contains('beta-out'));
-        expect(bridge.stopCalls, 1);
+      expect(controller.status, ConnectionStatus.connected);
+      expect(controller.error, isNull);
+      expect(bridge.startedConfigs.last, contains('beta-out'));
+      expect(bridge.stopCalls, 1);
 
-        // The delayed stop echo of the restart's teardown lands once the
-        // new tunnel is already connected.
-        statusSink.add(VpnStatus.disconnected);
-        await pumpEventQueue();
+      // The delayed stop echo of the restart's teardown lands once the
+      // new tunnel is already connected.
+      statusSink.add(VpnStatus.disconnected);
+      await pumpEventQueue();
 
-        // The stale echo must not tear the fresh tunnel down.
-        expect(controller.status, ConnectionStatus.connected);
-        expect(controller.error, isNull);
-        // Only the restart's teardown stopped the bridge; no drop teardown
-        // ran on top of it.
-        expect(bridge.stopCalls, 1);
-        expect(
-          logs.entries.any(
-            (LogEntry entry) => entry.payload.contains(
-              'VPN tunnel stopped on the platform side',
-            ),
-          ),
-          isFalse,
-        );
+      // The stale echo must not tear the fresh tunnel down.
+      expect(controller.status, ConnectionStatus.connected);
+      expect(controller.error, isNull);
+      // Only the restart's teardown stopped the bridge; no drop teardown
+      // ran on top of it.
+      expect(bridge.stopCalls, 1);
+      expect(
+        logs.entries.any(
+          (LogEntry entry) =>
+              entry.payload.contains('VPN tunnel stopped on the platform side'),
+        ),
+        isFalse,
+      );
 
-        await controller.stop();
-      },
-    );
+      await controller.stop();
+    });
 
     test(
       'a profile switch while disconnected never calls the bridge',
@@ -1394,11 +1474,17 @@ void main() {
         logSink.addError(StateError('channel detached'));
         await pumpEventQueue();
 
-        final (String, String)? last = logs.entries.isEmpty
-            ? null
-            : (logs.entries.last.type, logs.entries.last.payload);
-        expect(last?.$1, 'error');
-        expect(last?.$2, contains('VPN log stream error'));
+        // The error must be reported, but it need not be the LAST entry:
+        // the (fire-and-forget) Clash API attach can log afterwards when
+        // something actually answers on the default API port.
+        expect(
+          logs.entries.any(
+            (LogEntry entry) =>
+                entry.type == 'error' &&
+                entry.payload.contains('VPN log stream error'),
+          ),
+          isTrue,
+        );
         expect(controller.status, ConnectionStatus.connected);
         expect(controller.error, isNull);
         await controller.stop();

@@ -141,7 +141,8 @@ void main() {
     await tester.tap(find.text('General'));
     await tester.pumpAndSettle();
     expect(find.text('Local proxy inbound'), findsOneWidget);
-    expect(find.text('VPN (Android)'), findsOneWidget);
+    expect(find.text('Connection mode'), findsOneWidget);
+    expect(find.text('Tunnel'), findsOneWidget);
     expect(find.text('DNS'), findsOneWidget);
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.text('About'), findsNothing);

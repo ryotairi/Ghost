@@ -581,18 +581,42 @@ class AppLocalizationsRu extends AppLocalizations {
   String get settingsPasswordLabel => 'Пароль (необязательно)';
 
   @override
-  String get settingsSectionVpn => 'VPN (Android)';
+  String get settingsConnectionMode => 'Режим подключения';
 
   @override
-  String get settingsVpnSubtitle =>
-      'TCP/IP-стек tun-интерфейса, открываемого сервисом Android VPN - применяется при следующем подключении';
+  String get settingsConnectionModeSubtitle =>
+      'Как другие приложения попадают в прокси - применяется при следующем подключении';
+
+  @override
+  String get settingsConnectionModeTun => 'TUN';
+
+  @override
+  String get settingsConnectionModeProxy => 'Прокси';
+
+  @override
+  String get settingsConnectionModeTunHint =>
+      'Весь трафик через виртуальный интерфейс (VPN)';
+
+  @override
+  String get settingsConnectionModeProxyHint =>
+      'Приложения сами используют локальные прокси-порты';
+
+  @override
+  String get settingsSectionTunnel => 'Туннель';
+
+  @override
+  String get settingsTunnelSubtitle =>
+      'TCP/IP-стек tun-интерфейса, который открывает туннель - применяется при следующем подключении';
+
+  @override
+  String get settingsLinuxTunHint =>
+      'В Linux для TUN нужен root: при подключении Ghost спросит пароль sudo (или один раз выдайте бинарнику CAP_NET_ADMIN через setcap)';
 
   @override
   String get settingsTunStackLabel => 'Стек TUN';
 
   @override
-  String get settingsTunStackHelper =>
-      'sing-box tun.stack (только Android VPN)';
+  String get settingsTunStackHelper => 'sing-box tun.stack (только режим TUN)';
 
   @override
   String get settingsTunStackSystemHint => 'system: стек ядра (нужен root)';
@@ -1264,4 +1288,17 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get dashboardSubscription => 'Подписка';
+
+  @override
+  String get linuxSudoTitle => 'Нужны права root';
+
+  @override
+  String get linuxSudoMessage =>
+      'Режим TUN в Linux требует прав root для создания туннельного интерфейса. Введите пароль sudo, чтобы подключиться.';
+
+  @override
+  String get linuxSudoPasswordLabel => 'Пароль sudo';
+
+  @override
+  String get linuxSudoConfirm => 'Подключить';
 }

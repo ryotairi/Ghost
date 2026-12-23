@@ -42,14 +42,14 @@ void main() {
       );
       expect(defaultDark.colorScheme.primary, brandScheme.primary);
 
-      final Color redPrimary =
-          buildGhostTheme(Brightness.dark, seedColor: AccentColor.red.seed!)
-              .colorScheme
-              .primary;
-      final Color bluePrimary =
-          buildGhostTheme(Brightness.dark, seedColor: AccentColor.blue.seed!)
-              .colorScheme
-              .primary;
+      final Color redPrimary = buildGhostTheme(
+        Brightness.dark,
+        seedColor: AccentColor.red.seed!,
+      ).colorScheme.primary;
+      final Color bluePrimary = buildGhostTheme(
+        Brightness.dark,
+        seedColor: AccentColor.blue.seed!,
+      ).colorScheme.primary;
       expect(redPrimary, isNot(bluePrimary));
       expect(redPrimary, isNot(brandScheme.primary));
     },
@@ -60,7 +60,7 @@ void main() {
 
     final RoundedRectangleBorder card =
         theme.cardTheme.shape! as RoundedRectangleBorder;
-    expect(card.borderRadius, GhostShape.mediumRadius);
+    expect(card.borderRadius, GhostShape.groupRadius);
     expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLow);
 
     final RoundedRectangleBorder dialog =
@@ -73,12 +73,10 @@ void main() {
   });
 
   test('status colors are a registered extension with light/dark variants', () {
-    final GhostStatusColors dark = buildGhostTheme(
-      Brightness.dark,
-    ).extension<GhostStatusColors>()!;
-    final GhostStatusColors light = buildGhostTheme(
-      Brightness.light,
-    ).extension<GhostStatusColors>()!;
+    final GhostStatusColors dark = buildGhostTheme(Brightness.dark)
+        .extension<GhostStatusColors>()!;
+    final GhostStatusColors light = buildGhostTheme(Brightness.light)
+        .extension<GhostStatusColors>()!;
     expect(dark.success, GhostStatusColors.dark.success);
     expect(dark.warning, GhostStatusColors.dark.warning);
     expect(light.success, GhostStatusColors.light.success);

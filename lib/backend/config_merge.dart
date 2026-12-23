@@ -81,9 +81,9 @@ String mergeClashApiIntoConfig(String rawConfig) {
 }
 
 /// Builds the tun inbound inserted at the START of `inbounds` by
-/// [ensureTunInbound] on the Android VPN path (both [ensureTunInbound] and
-/// the production entry point [ensureAndroidVpnConfig] build their entry
-/// from this).
+/// [ensureTunInbound] in TUN mode (both [ensureTunInbound] and the
+/// production entry points [ensureAndroidVpnConfig] / [ensureConnectionConfig]
+/// build their entry from this).
 ///
 /// [stack] is passed through verbatim into the `stack` key - the settings
 /// layer (AppSettings.fromJson) already normalizes unknown values to the
@@ -172,6 +172,87 @@ String ensureTunInbound(
   return _writeConfig(root, entries);
 }
 
+/// Returns [config] shaped for the active connection mode on the current
+/// platform: the shared tun/proxy shaping used by BOTH connect paths.
+///
+/// [tun] selects whether a virtual interface is part of the tunnel:
+/// - `true`: a tun inbound is guaranteed in `inbounds` (see
+///   [ensureTunInbound], stack [tunStack]) and
+///   `route.auto_detect_interface` is guaranteed to be on (see
+///   [_ensureRouteAutoDetect]); when [android] is also true the injected
+///   entry gains the split-tunnel package filters (see [_ensureSplitTunnel],
+///   the app itself always excluded).
+/// - `false`: no tun inbound is injected and no route flag is forced - the
+///   box only runs the local proxy inbounds. Any tun inbound a hand-written
+///   profile carried is REMOVED (proxy mode guarantees no virtual interface,
+///   and on Android libbox would otherwise request the platform tun without
+///   the VPN consent this mode never asks for).
+///
+/// Independent of [tun], every config gets the xhttp/splithttp padding
+/// repair, the user routing rules, the dns-hijack and sniffer rules, and the
+/// settings-driven `dns` section (see the individual helpers).
+///
+/// [android] must be true only for the VpnService path, where
+/// `package_name` split-tunnel filters are meaningful; desktop/Linux callers
+/// pass false even in tun mode (no package manager). It also selects the
+/// routing-rule `android` flag forwarded to [ensureUserRouteRules].
+String ensureConnectionConfig(
+  String config, {
+  required List<DnsServer> dnsServers,
+  required String dnsStrategy,
+  bool tun = true,
+  bool android = false,
+  String tunStack = AppSettings.defaultTunStack,
+  String splitTunnelMode = AppSettings.defaultSplitTunnelMode,
+  List<String> splitTunnelPackages = const <String>[],
+  List<RoutingRule> routingRules = const <RoutingRule>[],
+  Map<String, String> routeProfileTags = const <String, String>{},
+  bool sniff = false,
+  bool dnsHijack = false,
+}) {
+  // The padding repair runs FIRST so even a broken transport inside an
+  // otherwise-unparseable-later config gets fixed before any other step
+  // rewrites it (see ensureXhttpPadding).
+  final String withPadding = ensureXhttpPadding(config);
+  String shaped = withPadding;
+  if (tun) {
+    final String withTun = ensureTunInbound(withPadding, stack: tunStack);
+    // ensureTunInbound returns its input object VERBATIM (same instance)
+    // when the profile already carried its own tun inbound; the package
+    // filters may only be written when it actually injected the fresh entry.
+    // Compare against withPadding (not the outer config): a padding repair
+    // already proves the object was rebuilt, and comparing with the outer
+    // config would then wrongly rewrite a profile-carried tun.
+    shaped = android
+        ? _ensureSplitTunnel(
+            withTun,
+            mode: splitTunnelMode,
+            packages: splitTunnelPackages,
+            tunInjected: !identical(withTun, withPadding),
+          )
+        : withTun;
+    shaped = _ensureRouteAutoDetect(shaped);
+  } else {
+    // Proxy mode guarantees no virtual interface: a profile-carried tun
+    // entry would otherwise still open one (and on Android would request
+    // the platform tun without the VPN consent proxy mode skips).
+    shaped = _removeTunInbounds(withPadding);
+  }
+  final String withRules = ensureUserRouteRules(
+    shaped,
+    routingRules,
+    android: android,
+    profileOutboundTags: routeProfileTags,
+  );
+  final String withHijack = ensureDnsHijack(withRules, dnsHijack: dnsHijack);
+  final String withSniff = ensureSniffRule(withHijack, sniff: sniff);
+  return ensureDnsSection(
+    withSniff,
+    dnsServers: dnsServers,
+    dnsStrategy: dnsStrategy,
+  );
+}
+
 /// Returns [config] shaped for the Android VPN start path: an
 /// xhttp/splithttp padding repair (see [ensureXhttpPadding]), a tun inbound
 /// guaranteed in `inbounds` (see [ensureTunInbound]),
@@ -179,6 +260,9 @@ String ensureTunInbound(
 /// built from [dnsServers]/[dnsStrategy] injected when the config has none
 /// and REPLACING the profile's own `dns` section otherwise (see
 /// [ensureDnsSection]: the user's DNS settings always win).
+///
+/// This is [ensureConnectionConfig] with `tun: true, android: true` kept as
+/// the Android-shaped compatibility entry point.
 ///
 /// The route flag is required for the tun to actually receive only the
 /// traffic it should: sing-box wires the platform socket-protect callback
@@ -279,34 +363,58 @@ String ensureAndroidVpnConfig(
   bool sniff = false,
   bool dnsHijack = false,
 }) {
-  // The padding repair runs FIRST so even a broken transport inside an
-  // otherwise-unparseable-later config gets fixed before any other step
-  // rewrites it (see ensureXhttpPadding).
-  final String withPadding = ensureXhttpPadding(config);
-  final String withTun = ensureTunInbound(withPadding, stack: tunStack);
-  // ensureTunInbound returns its input object VERBATIM (same instance)
-  // when the profile already carried its own tun inbound; the package
-  // filters may only be written when it actually injected the fresh entry.
-  final String withSplitTunnel = _ensureSplitTunnel(
-    withTun,
-    mode: splitTunnelMode,
-    packages: splitTunnelPackages,
-    tunInjected: !identical(withTun, config),
-  );
-  final String withRoute = _ensureRouteAutoDetect(withSplitTunnel);
-  final String withRules = ensureUserRouteRules(
-    withRoute,
-    routingRules,
-    android: true,
-    profileOutboundTags: routeProfileTags,
-  );
-  final String withHijack = ensureDnsHijack(withRules, dnsHijack: dnsHijack);
-  final String withSniff = ensureSniffRule(withHijack, sniff: sniff);
-  return ensureDnsSection(
-    withSniff,
+  return ensureConnectionConfig(
+    config,
     dnsServers: dnsServers,
     dnsStrategy: dnsStrategy,
+    tun: true,
+    android: true,
+    tunStack: tunStack,
+    splitTunnelMode: splitTunnelMode,
+    splitTunnelPackages: splitTunnelPackages,
+    routingRules: routingRules,
+    routeProfileTags: routeProfileTags,
+    sniff: sniff,
+    dnsHijack: dnsHijack,
   );
+}
+
+/// Returns [config] with every `type == 'tun'` inbound removed, or verbatim
+/// when there is none (or the shape cannot be edited safely).
+///
+/// Used by [ensureConnectionConfig] in proxy mode: the mode promises no
+/// virtual interface, so a profile-carried tun entry must not survive into
+/// the effective config (on Android libbox would request `openTun` without
+/// the VPN consent this mode skips). Every other inbound entry - including
+/// the local proxy inbounds - is preserved in order.
+///
+/// Rules:
+/// - Input that does not parse as a JSON object, or whose `inbounds` value
+///   is not a list: returned verbatim (user data is never overwritten).
+/// - With no tun entry nothing changes (the input instance is returned).
+String _removeTunInbounds(String config) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(config);
+  } on FormatException {
+    return config;
+  }
+  if (decoded is! Map) {
+    return config;
+  }
+  final Map<String, Object?> root = Map<String, Object?>.from(decoded);
+  final Object? existingInbounds = root['inbounds'];
+  if (existingInbounds is! List) {
+    return config;
+  }
+  final List<Object?> entries = <Object?>[
+    for (final Object? entry in existingInbounds)
+      if (entry is! Map || entry['type'] != 'tun') entry,
+  ];
+  if (entries.length == existingInbounds.length) {
+    return config;
+  }
+  return _writeConfig(root, entries);
 }
 
 /// Returns [config] with the Android split-tunnel package filters written

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'backend/app_links.dart';
 import 'backend/app_settings.dart';
 import 'backend/device_identity.dart';
+import 'backend/platform_capabilities.dart';
 import 'backend/profile_store.dart';
 import 'backend/update_checker.dart';
 import 'backend/url_opener.dart';
@@ -20,6 +21,7 @@ import 'controllers/profiles_controller.dart';
 import 'controllers/settings_controller.dart';
 import 'pages/app_update_dialog.dart';
 import 'pages/dashboard_page.dart';
+import 'pages/linux_sudo_dialog.dart';
 import 'pages/settings_page.dart';
 import 'theme.dart';
 import 'utils/l10n.dart';
@@ -123,6 +125,15 @@ class _GhostAppState extends State<GhostApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      // Desktop sing-box is a child process: stop it when the window/app is
+      // gone, otherwise it stays orphaned with the Clash API port open. The
+      // Android VPN service intentionally keeps running across UI teardown.
+      if (!PlatformCapabilities.current.usesVpnService) {
+        context.read<ConnectionController>().shutdown();
+      }
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       // Idempotent: only notifies listeners when the accent changed.
       context.read<ThemeController>().refreshSystemAccent();
@@ -226,7 +237,37 @@ class _GhostShellState extends State<GhostShell> {
     // below the MaterialApp before the dialog can be built. The automatic
     // update check runs only after the invitation has been dismissed, so
     // the two AlertDialogs never overlap.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _runStartupFlow());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      _attachElevationPrompt();
+      _runStartupFlow();
+    });
+  }
+
+  /// Controller whose Linux TUN connects may need a sudo password; the
+  /// prompt callback is installed here because only the UI owns a context
+  /// that can show a dialog.
+  ConnectionController? _promptConnection;
+
+  /// Shows the sudo password dialog for a Linux TUN connect. A cancelled
+  /// dialog resolves null, which makes the controller abort the connect.
+  Future<String?> _promptLinuxPassword() {
+    if (!mounted) {
+      return Future<String?>.value();
+    }
+    return showLinuxSudoPasswordDialog(context);
+  }
+
+  void _attachElevationPrompt() {
+    final ConnectionController connection = context
+        .read<ConnectionController>();
+    if (identical(_promptConnection, connection)) {
+      return;
+    }
+    _promptConnection = connection;
+    connection.linuxPasswordPrompt = _promptLinuxPassword;
   }
 
   Future<void> _runStartupFlow() async {
@@ -432,6 +473,8 @@ class _GhostShellState extends State<GhostShell> {
   @override
   void dispose() {
     _disposed = true;
+    _promptConnection?.linuxPasswordPrompt = null;
+    _promptConnection = null;
     _updateSettings?.removeListener(_onUpdateControllersChanged);
     _updateConnection?.removeListener(_onUpdateControllersChanged);
     _updateSettings = null;

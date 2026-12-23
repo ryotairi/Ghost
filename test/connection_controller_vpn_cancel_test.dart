@@ -39,7 +39,11 @@ class _PendingStartVpnBridge implements VpnBridge {
   int stopCalls = 0;
 
   @override
-  Future<void> start(String config, {bool debugLog = false}) async {
+  Future<void> start(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  }) async {
     startCalls++;
     if (!startEntered.isCompleted) {
       startEntered.complete();

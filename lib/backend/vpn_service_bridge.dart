@@ -89,9 +89,17 @@ abstract class VpnBridge {
   /// When [debugLog] is true the native side enables libbox's process debug
   /// flag (SetupOptions.Debug; it only lands on the first setup per process
   /// and never gates the log stream itself).
+  /// When [useTun] is false the box is started in PROXY mode: the config
+  /// carries no tun inbound, so libbox never requests the platform tun and
+  /// no VPN consent is needed - the service simply hosts the local proxy
+  /// inbounds. It defaults to true so existing callers keep the VPN path.
   /// Throws on failure, e.g. a [PlatformException] carrying the native
   /// error codes (`invalid_args`, `vpn_denied`, libbox errors).
-  Future<void> start(String config, {bool debugLog = false});
+  Future<void> start(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  });
 
   /// Stops the running tunnel. A no-op when it is not running.
   Future<void> stop();
@@ -142,8 +150,12 @@ class VpnServiceBridge implements VpnBridge {
   final EventChannel statusChannel;
 
   @override
-  Future<void> start(String config, {bool debugLog = false}) async {
-    await startVpn(config, debugLog: debugLog);
+  Future<void> start(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  }) async {
+    await startVpn(config, debugLog: debugLog, useTun: useTun);
   }
 
   @override
@@ -211,17 +223,27 @@ class VpnServiceBridge implements VpnBridge {
     return apps;
   }
 
-  /// Invokes `start(config)` and resolves to the native result ("ok"),
-  /// or null when the handler answers nothing.
+  /// Invokes `start(config, debug, tun)` and resolves to the native result
+  /// ("ok"), or null when the handler answers nothing.
+  ///
+  /// When [useTun] is false the native side skips the VPN consent flow
+  /// (`VpnService.prepare`) because no tun interface will be established -
+  /// proxy mode only hosts the local inbounds. [debugLog] toggles libbox's
+  /// process debug flag.
   ///
   /// Throws [UnsupportedError] on non-Android platforms and
   /// [PlatformException] for native failures (`invalid_args`,
   /// `vpn_denied`, `start_failed`, libbox errors).
-  Future<String?> startVpn(String config, {bool debugLog = false}) async {
+  Future<String?> startVpn(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  }) async {
     _ensureAndroid();
     return channel.invokeMethod<String>('start', <String, Object?>{
       'config': config,
       'debug': debugLog,
+      'tun': useTun,
     });
   }
 
@@ -250,8 +272,8 @@ class VpnServiceBridge implements VpnBridge {
 }
 
 /// Top-level helpers over the default `ghost_proxy/vpn` channel.
-Future<String?> startVpn(String configJson) =>
-    const VpnServiceBridge().startVpn(configJson);
+Future<String?> startVpn(String configJson, {bool useTun = true}) =>
+    const VpnServiceBridge().startVpn(configJson, useTun: useTun);
 
 Future<void> stopVpn() => const VpnServiceBridge().stopVpn();
 

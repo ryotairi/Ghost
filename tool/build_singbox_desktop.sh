@@ -7,6 +7,15 @@
 # assets/singbox directory as sing-box-<os>-<arch>.
 #
 # Idempotent: safe to run repeatedly; it rebuilds and overwrites the binary.
+#
+# Linux TUN mode: creating the tun interface and installing routes needs
+# CAP_NET_ADMIN, which a regular user process does not have. The app asks for
+# the user's sudo password at connect time and runs sing-box through sudo
+# (sudo relays SIGTERM to sing-box, so stopping the tunnel still works).
+# Alternatively, grant the capability to the binary once - then no password
+# is needed at all:
+#   sudo setcap cap_net_admin,cap_net_raw+ep assets/singbox/sing-box-linux-amd64
+# Proxy mode works without any capability.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

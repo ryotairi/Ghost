@@ -727,19 +727,47 @@
   "@settingsPasswordLabel": {
     "description": "Inbound password field label."
   },
-  "settingsSectionVpn": "VPN (Android)",
-  "@settingsSectionVpn": {
-    "description": "Settings section header for the Android VPN tun stack."
+  "settingsConnectionMode": "Connection mode",
+  "@settingsConnectionMode": {
+    "description": "Settings section header for the TUN/proxy connection mode selector."
   },
-  "settingsVpnSubtitle": "TCP/IP stack of the tun interface the Android VPN service opens - applies on the next connect",
-  "@settingsVpnSubtitle": {
-    "description": "Settings section description for the Android VPN tun stack."
+  "settingsConnectionModeSubtitle": "How other apps reach the proxy - applies on the next connect",
+  "@settingsConnectionModeSubtitle": {
+    "description": "Settings section description for the connection mode selector."
+  },
+  "settingsConnectionModeTun": "TUN",
+  "@settingsConnectionModeTun": {
+    "description": "Connection mode option label: route everything through a virtual interface."
+  },
+  "settingsConnectionModeProxy": "Proxy",
+  "@settingsConnectionModeProxy": {
+    "description": "Connection mode option label: only local proxy inbounds run."
+  },
+  "settingsConnectionModeTunHint": "All traffic through a virtual interface (VPN)",
+  "@settingsConnectionModeTunHint": {
+    "description": "Description of the TUN connection mode."
+  },
+  "settingsConnectionModeProxyHint": "Apps use the local proxy ports themselves",
+  "@settingsConnectionModeProxyHint": {
+    "description": "Description of the proxy connection mode."
+  },
+  "settingsSectionTunnel": "Tunnel",
+  "@settingsSectionTunnel": {
+    "description": "Settings section header for the TUN tunnel stack."
+  },
+  "settingsTunnelSubtitle": "TCP/IP stack of the tun interface the tunnel opens - applies on the next connect",
+  "@settingsTunnelSubtitle": {
+    "description": "Settings section description for the TUN tunnel stack."
+  },
+  "settingsLinuxTunHint": "On Linux, TUN needs root: Ghost asks for your sudo password when connecting (or grant the binary CAP_NET_ADMIN once with setcap)",
+  "@settingsLinuxTunHint": {
+    "description": "Hint shown under the TUN settings on Linux about the required privileges."
   },
   "settingsTunStackLabel": "TUN stack",
   "@settingsTunStackLabel": {
     "description": "TUN stack dropdown label."
   },
-  "settingsTunStackHelper": "sing-box tun.stack (Android VPN only)",
+  "settingsTunStackHelper": "sing-box tun.stack (TUN mode only)",
   "@settingsTunStackHelper": {
     "description": "Helper text under the TUN stack dropdown."
   },
@@ -1588,5 +1616,21 @@
   "dashboardSubscription": "Subscription",
   "@dashboardSubscription": {
     "description": "Tag on the Dashboard's active-subscription card header."
+  },
+  "linuxSudoTitle": "Root access required",
+  "@linuxSudoTitle": {
+    "description": "Title of the Linux sudo password dialog used by TUN mode."
+  },
+  "linuxSudoMessage": "TUN mode on Linux needs root privileges to create the tunnel interface. Enter your sudo password to connect.",
+  "@linuxSudoMessage": {
+    "description": "Explanation in the Linux sudo password dialog."
+  },
+  "linuxSudoPasswordLabel": "sudo password",
+  "@linuxSudoPasswordLabel": {
+    "description": "Label of the password field in the Linux sudo dialog."
+  },
+  "linuxSudoConfirm": "Connect",
+  "@linuxSudoConfirm": {
+    "description": "Confirmation button of the Linux sudo password dialog."
   }
 }

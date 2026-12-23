@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../backend/clash_api_client.dart';
 import '../backend/connection_probe.dart';
+import '../backend/platform_capabilities.dart';
 import '../backend/app_settings.dart';
 import '../backend/profile_store.dart';
 import '../backend/server_selection.dart';
@@ -342,6 +343,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final ConnectionController controller = context
         .watch<ConnectionController>();
     final ConnectionStatus status = controller.status;
@@ -351,6 +353,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final String? activeProfileId = context
         .watch<ProfilesController>()
         .activeProfileId;
+    // The public-egress probe is a native Android method channel; other
+    // platforms hide the button instead of failing on a missing plugin.
+    final bool supportsConnectionProbe =
+        PlatformCapabilities.current.supportsConnectionProbe;
 
     // Profile or engine changed: the cached delay results belong to another
     // profile's tags or came through the previous tunnel's client - drop
@@ -418,7 +424,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     const SizedBox(height: 6),
                     Center(child: _StatusUptimeText(controller: controller)),
                     if (controller.client != null &&
-                        probeInbound != null) ...<Widget>[
+                        probeInbound != null &&
+                        supportsConnectionProbe) ...<Widget>[
                       const SizedBox(height: 4),
                       Center(
                         child: AnimatedSwitcher(
@@ -482,13 +489,15 @@ class _DashboardPageState extends State<DashboardPage> {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: <Widget>[
                         // Expanded: the section title flexes away before the
-                        // compact edit action can overflow.
+                        // compact edit action can overflow. Styled like the
+                        // settings section headers (secondary, semibold).
                         Expanded(
                           child: Text(
                             context.l10n.navProfiles,
                             overflow: TextOverflow.ellipsis,
-                            style: textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+                            style: textTheme.titleSmall?.copyWith(
+                              color: colorScheme.secondary,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
@@ -693,9 +702,7 @@ class _StatsToggleCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: colorScheme.surfaceContainerLow,
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -755,9 +762,7 @@ class _StatsPanel extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: colorScheme.surfaceContainerLow,
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
         child: Column(
@@ -964,9 +969,7 @@ class _ActiveSubscriptionCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: colorScheme.surfaceContainerLow,
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

@@ -55,6 +55,10 @@ abstract final class GhostShape {
   static const double large = 16;
   static const double extraLarge = 28;
 
+  /// Corner radius of the grouped settings cards (ExteraNext uses 18dp for
+  /// the same purpose - AppConfig.borderRadius).
+  static const double group = 18;
+
   static const BorderRadius smallRadius = BorderRadius.all(
     Radius.circular(small),
   );
@@ -66,6 +70,9 @@ abstract final class GhostShape {
   );
   static const BorderRadius extraLargeRadius = BorderRadius.all(
     Radius.circular(extraLarge),
+  );
+  static const BorderRadius groupRadius = BorderRadius.all(
+    Radius.circular(group),
   );
 }
 
@@ -105,10 +112,7 @@ class GhostStatusColors extends ThemeExtension<GhostStatusColors> {
   }
 
   @override
-  GhostStatusColors lerp(
-    ThemeExtension<GhostStatusColors>? other,
-    double t,
-  ) {
+  GhostStatusColors lerp(ThemeExtension<GhostStatusColors>? other, double t) {
     if (other is! GhostStatusColors) {
       return this;
     }
@@ -246,7 +250,9 @@ ThemeData buildGhostTheme(
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      shape: const RoundedRectangleBorder(borderRadius: GhostShape.mediumRadius),
+      shape: const RoundedRectangleBorder(
+        borderRadius: GhostShape.mediumRadius,
+      ),
     ),
     dividerTheme: DividerThemeData(
       color: colorScheme.outlineVariant.withValues(alpha: 0.6),
@@ -256,9 +262,9 @@ ThemeData buildGhostTheme(
     cardTheme: CardThemeData(
       elevation: 0,
       clipBehavior: Clip.antiAlias,
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
-      ),
+      // Same 18dp radius as the grouped settings cards (ExteraNext-style),
+      // so dashboard/profile/rule cards match the settings groups.
+      shape: const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius),
       // M3 filled/elevated card tone, identical in both brightnesses: the
       // previous dark-only translucent onSurface wash read as flat grey.
       color: colorScheme.surfaceContainerLow,
@@ -269,6 +275,12 @@ ThemeData buildGhostTheme(
         borderRadius: GhostShape.mediumRadius,
       ),
       iconColor: colorScheme.onSurfaceVariant,
+      // Flutter defaults to VisualDensity.compact on desktop, which squeezes
+      // a 40dp CircleAvatar into a ~48dp row and leaves almost no space
+      // above/below it. Keep the standard mobile-like rhythm everywhere so
+      // the settings icons have real vertical breathing room.
+      visualDensity: VisualDensity.standard,
+      minVerticalPadding: 8,
     ),
     // M3 default icon tone; anything meaningful (status, selected, primary
     // actions) still sets its own color explicitly.

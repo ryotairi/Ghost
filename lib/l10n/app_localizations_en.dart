@@ -579,17 +579,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsPasswordLabel => 'Password (optional)';
 
   @override
-  String get settingsSectionVpn => 'VPN (Android)';
+  String get settingsConnectionMode => 'Connection mode';
 
   @override
-  String get settingsVpnSubtitle =>
-      'TCP/IP stack of the tun interface the Android VPN service opens - applies on the next connect';
+  String get settingsConnectionModeSubtitle =>
+      'How other apps reach the proxy - applies on the next connect';
+
+  @override
+  String get settingsConnectionModeTun => 'TUN';
+
+  @override
+  String get settingsConnectionModeProxy => 'Proxy';
+
+  @override
+  String get settingsConnectionModeTunHint =>
+      'All traffic through a virtual interface (VPN)';
+
+  @override
+  String get settingsConnectionModeProxyHint =>
+      'Apps use the local proxy ports themselves';
+
+  @override
+  String get settingsSectionTunnel => 'Tunnel';
+
+  @override
+  String get settingsTunnelSubtitle =>
+      'TCP/IP stack of the tun interface the tunnel opens - applies on the next connect';
+
+  @override
+  String get settingsLinuxTunHint =>
+      'On Linux, TUN needs root: Ghost asks for your sudo password when connecting (or grant the binary CAP_NET_ADMIN once with setcap)';
 
   @override
   String get settingsTunStackLabel => 'TUN stack';
 
   @override
-  String get settingsTunStackHelper => 'sing-box tun.stack (Android VPN only)';
+  String get settingsTunStackHelper => 'sing-box tun.stack (TUN mode only)';
 
   @override
   String get settingsTunStackSystemHint => 'system: kernel stack (needs root)';
@@ -1254,4 +1279,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dashboardSubscription => 'Subscription';
+
+  @override
+  String get linuxSudoTitle => 'Root access required';
+
+  @override
+  String get linuxSudoMessage =>
+      'TUN mode on Linux needs root privileges to create the tunnel interface. Enter your sudo password to connect.';
+
+  @override
+  String get linuxSudoPasswordLabel => 'sudo password';
+
+  @override
+  String get linuxSudoConfirm => 'Connect';
 }

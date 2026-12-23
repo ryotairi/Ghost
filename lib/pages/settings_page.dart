@@ -9,6 +9,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../backend/app_links.dart';
 import '../backend/app_settings.dart';
+import '../backend/connection_mode.dart';
+import '../backend/platform_capabilities.dart';
 import '../backend/update_checker.dart';
 import '../backend/url_opener.dart';
 import '../controllers/connection_controller.dart';
@@ -23,14 +25,17 @@ import 'settings_routes_tab.dart';
 import 'settings_section.dart';
 
 /// Settings menu: each entry pushes a full-screen subpage - General (Clash
-/// API connection parameters, VPN tun stack, DNS servers/strategy, log
-/// level, system-proxy toggle and appearance; see
-/// [_GeneralSettingsPage]), Apps (Android split tunneling, see
-/// [SettingsAppsTab]), Routes (user routing rules, see
+/// API connection parameters, TUN/proxy connection mode, TUN stack, DNS
+/// servers/strategy, log level, system-proxy toggle and appearance; see
+/// [_GeneralSettingsPage]), Apps (Android split tunneling - Android only,
+/// see [SettingsAppsTab]), Routes (user routing rules, see
 /// [SettingsRoutesTab]), plus the Connections ([ConnectionsPage]) and Logs
 /// ([LogsPage]) screens previously reachable from the bottom navigation.
 /// A centered footer link to the app's Telegram channel
 /// ([ghostTelegramUrl]) is pinned below the menu list.
+///
+/// Platform-specific entries are hidden through [PlatformCapabilities]: the
+/// Apps page only exists where split tunneling is implemented (Android).
 class SettingsPage extends StatelessWidget {
   const SettingsPage({
     super.key,
@@ -74,52 +79,68 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final PlatformCapabilities capabilities = PlatformCapabilities.current;
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.navSettings)),
       body: Column(
         children: <Widget>[
           Expanded(
             child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               children: <Widget>[
-                _SettingsEntry(
-                  icon: Icons.tune,
-                  title: context.l10n.settingsTabGeneral,
-                  page: const _GeneralSettingsPage(),
+                // Grouped cards with icon avatars, the ExteraNext settings
+                // list style (Material + ListDivider rows).
+                SettingsTileGroup(
+                  children: <Widget>[
+                    _SettingsEntry(
+                      icon: Icons.tune,
+                      title: context.l10n.settingsTabGeneral,
+                      page: const _GeneralSettingsPage(),
+                    ),
+                    _SettingsEntry(
+                      icon: Icons.fingerprint,
+                      title: context.l10n.settingsDeviceIdentity,
+                      page: const SettingsDeviceIdentityPage(),
+                    ),
+                    // Split tunneling is enforced through the Android
+                    // VpnService package filters, so the page is
+                    // Android-only.
+                    if (capabilities.supportsSplitTunnel)
+                      _SettingsEntry(
+                        icon: Icons.apps,
+                        title: context.l10n.settingsTabApps,
+                        page: const _AppsSettingsPage(),
+                      ),
+                    _SettingsEntry(
+                      icon: Icons.alt_route,
+                      title: context.l10n.settingsTabRoutes,
+                      page: const _RoutesSettingsPage(),
+                    ),
+                    _SettingsEntry(
+                      icon: Icons.lan,
+                      title: context.l10n.navConnections,
+                      page: const ConnectionsPage(),
+                    ),
+                    _SettingsEntry(
+                      icon: Icons.receipt_long,
+                      title: context.l10n.navLogs,
+                      page: const LogsPage(),
+                    ),
+                  ],
                 ),
-                _SettingsEntry(
-                  icon: Icons.fingerprint,
-                  title: context.l10n.settingsDeviceIdentity,
-                  page: const SettingsDeviceIdentityPage(),
-                ),
-                _SettingsEntry(
-                  icon: Icons.apps,
-                  title: context.l10n.settingsTabApps,
-                  page: const _AppsSettingsPage(),
-                ),
-                _SettingsEntry(
-                  icon: Icons.alt_route,
-                  title: context.l10n.settingsTabRoutes,
-                  page: const _RoutesSettingsPage(),
-                ),
-                _SettingsEntry(
-                  icon: Icons.lan,
-                  title: context.l10n.navConnections,
-                  page: const ConnectionsPage(),
-                ),
-                _SettingsEntry(
-                  icon: Icons.receipt_long,
-                  title: context.l10n.navLogs,
-                  page: const LogsPage(),
-                ),
-                const Divider(height: 1),
-                _CheckUpdatesTile(
-                  updateChecker: updateChecker,
-                  urlOpener: urlOpener,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: Text(context.l10n.settingsAboutThisApp),
-                  onTap: () => _showAbout(context),
+                const SizedBox(height: 16),
+                SettingsTileGroup(
+                  children: <Widget>[
+                    _CheckUpdatesTile(
+                      updateChecker: updateChecker,
+                      urlOpener: urlOpener,
+                    ),
+                    SettingsTile(
+                      icon: Icons.info_outline,
+                      title: context.l10n.settingsAboutThisApp,
+                      onTap: () => _showAbout(context),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -156,9 +177,9 @@ class _SettingsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(icon),
-      title: Text(title),
+    return SettingsTile(
+      icon: icon,
+      title: title,
       trailing: const Icon(Icons.chevron_right),
       onTap: () {
         Navigator.of(context).push<void>(
@@ -252,9 +273,9 @@ class _CheckUpdatesTileState extends State<_CheckUpdatesTile> {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: const Icon(Icons.system_update_alt_outlined),
-      title: Text(context.l10n.settingsCheckUpdates),
+    return SettingsTile(
+      icon: Icons.system_update_alt_outlined,
+      title: context.l10n.settingsCheckUpdates,
       trailing: _checking
           ? const SizedBox(
               width: 20,
@@ -286,6 +307,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
   late final List<_DnsDraft> _dnsDrafts;
   late String _dnsStrategy;
   late String _tunStack;
+  late ConnectionMode _connectionMode;
 
   @override
   void initState() {
@@ -306,6 +328,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     ];
     _dnsStrategy = settings.dnsStrategy;
     _tunStack = settings.tunStack;
+    _connectionMode = settings.mode;
   }
 
   @override
@@ -400,11 +423,21 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
 
   /// Persists the tun stack immediately through the settings controller
   /// (same immediate-save pattern as the inbound/dns rows). Only affects
-  /// configs written on the next Android connect; desktop has no tun.
+  /// configs written on the next connect while TUN mode is active; proxy
+  /// mode has no tun interface.
   Future<void> _saveTunStack(String stack) async {
     final SettingsController controller = context.read<SettingsController>();
     final AppSettings current = controller.settings;
     await controller.update(current.copyWith(tunStack: stack));
+  }
+
+  /// Persists the TUN/proxy connection mode immediately through the
+  /// settings controller. Like the other rows it only affects configs
+  /// written on the next connect.
+  Future<void> _saveConnectionMode(ConnectionMode mode) async {
+    final SettingsController controller = context.read<SettingsController>();
+    final AppSettings current = controller.settings;
+    await controller.update(current.copyWith(connectionMode: mode.id));
   }
 
   /// Persists the sniffer switch immediately through the settings
@@ -660,16 +693,18 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     );
   }
 
-  /// The General page ListView: the exact settings form the page had
-  /// before, plus the immediate-save sniffer and DNS hijack switches below.
-  /// [controller] is the watched settings controller: the two switches
-  /// read their values from it so they stay in sync after every update.
+  /// The General page ListView: the settings form plus the immediate-save
+  /// connection-mode selector, TUN-only rows and the sniffer/DNS hijack
+  /// switches. [controller] is the watched settings controller: the
+  /// switches read their values from it so they stay in sync after every
+  /// update.
   Widget _buildGeneralTab(
     ColorScheme colorScheme,
     TextTheme textTheme,
     ThemeController themeController,
   ) {
     final SettingsController controller = context.watch<SettingsController>();
+    final PlatformCapabilities capabilities = PlatformCapabilities.current;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: <Widget>[
@@ -683,54 +718,132 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
           ],
         ),
         const SizedBox(height: 24),
-        SettingsSection(
-          title: context.l10n.settingsSectionVpn,
-          children: <Widget>[
-            DropdownButtonFormField<String>(
-              initialValue: _tunStack,
-              // Two-line items (stack + hint): size to their content
-              // instead of the default 48-dip item height.
-              itemHeight: null,
-              decoration: InputDecoration(
-                labelText: context.l10n.settingsTunStackLabel,
+        // Connection mode: only offered where the app implements more than
+        // one mode. Platforms without a TUN path (Windows, macOS, iOS) run
+        // proxy mode and hide the selector entirely.
+        if (capabilities.supportsModeChoice) ...<Widget>[
+          SettingsSection(
+            title: context.l10n.settingsConnectionMode,
+            children: <Widget>[
+              Text(
+                context.l10n.settingsConnectionModeSubtitle,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
-              items: <DropdownMenuItem<String>>[
-                for (final String stack in AppSettings.tunStacks)
-                  DropdownMenuItem<String>(
-                    value: stack,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(stack),
-                        Text(
-                          _tunStackHint(stack),
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+              const SizedBox(height: 12),
+              SegmentedButton<ConnectionMode>(
+                segments: <ButtonSegment<ConnectionMode>>[
+                  ButtonSegment<ConnectionMode>(
+                    value: ConnectionMode.tun,
+                    icon: const Icon(Icons.shield_outlined),
+                    label: Text(context.l10n.settingsConnectionModeTun),
                   ),
+                  ButtonSegment<ConnectionMode>(
+                    value: ConnectionMode.proxy,
+                    icon: const Icon(Icons.settings_input_component),
+                    label: Text(context.l10n.settingsConnectionModeProxy),
+                  ),
+                ],
+                selected: <ConnectionMode>{_connectionMode},
+                onSelectionChanged: (Set<ConnectionMode> selection) {
+                  final ConnectionMode mode = selection.first;
+                  setState(() {
+                    _connectionMode = mode;
+                  });
+                  _saveConnectionMode(mode);
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _connectionMode == ConnectionMode.tun
+                    ? context.l10n.settingsConnectionModeTunHint
+                    : context.l10n.settingsConnectionModeProxyHint,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+        ],
+        // TUN-only rows (stack, Linux capability hint): hidden in proxy mode
+        // and on platforms without a TUN implementation.
+        if (capabilities.supportsTun &&
+            _connectionMode == ConnectionMode.tun) ...<Widget>[
+          SettingsSection(
+            title: context.l10n.settingsSectionTunnel,
+            children: <Widget>[
+              Text(
+                context.l10n.settingsTunnelSubtitle,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _tunStack,
+                // Two-line items (stack + hint): size to their content
+                // instead of the default 48-dip item height.
+                itemHeight: null,
+                decoration: InputDecoration(
+                  labelText: context.l10n.settingsTunStackLabel,
+                  helperText: context.l10n.settingsTunStackHelper,
+                ),
+                items: <DropdownMenuItem<String>>[
+                  for (final String stack in AppSettings.tunStacks)
+                    DropdownMenuItem<String>(
+                      value: stack,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(stack),
+                          Text(
+                            _tunStackHint(stack),
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                selectedItemBuilder: (BuildContext context) => <Widget>[
+                  for (final String stack in AppSettings.tunStacks) Text(stack),
+                ],
+                onChanged: (String? stack) {
+                  if (stack == null) {
+                    return;
+                  }
+                  setState(() {
+                    _tunStack = stack;
+                  });
+                  _saveTunStack(stack);
+                },
+              ),
+              if (capabilities.isLinux) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  context.l10n.settingsLinuxTunHint,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
-              selectedItemBuilder: (BuildContext context) => <Widget>[
-                for (final String stack in AppSettings.tunStacks) Text(stack),
-              ],
-              onChanged: (String? stack) {
-                if (stack == null) {
-                  return;
-                }
-                setState(() {
-                  _tunStack = stack;
-                });
-                _saveTunStack(stack);
-              },
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.l10n.settingsSniffer),
-              subtitle: Text(context.l10n.settingsSnifferSubtitle),
+            ],
+          ),
+          const SizedBox(height: 24),
+        ],
+        // The sniffer applies to the tun and the local proxy inbounds alike,
+        // so it stays visible in both modes.
+        SettingsTileGroup(
+          children: <Widget>[
+            SettingsSwitchTile(
+              icon: Icons.hearing,
+              contentPadding: null,
+              title: context.l10n.settingsSniffer,
+              subtitle: context.l10n.settingsSnifferSubtitle,
               value: controller.settings.sniffEnabled,
               onChanged: (bool value) => _saveSniffer(value),
             ),
@@ -789,40 +902,44 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(context.l10n.settingsDnsHijack),
-          subtitle: Text(context.l10n.settingsDnsHijackSubtitle),
-          value: controller.settings.dnsHijack,
-          onChanged: (bool value) => _saveDnsHijack(value),
+        const SizedBox(height: 16),
+        SettingsTileGroup(
+          children: <Widget>[
+            SettingsSwitchTile(
+              icon: Icons.dns_outlined,
+              contentPadding: null,
+              title: context.l10n.settingsDnsHijack,
+              subtitle: context.l10n.settingsDnsHijackSubtitle,
+              value: controller.settings.dnsHijack,
+              onChanged: (bool value) => _saveDnsHijack(value),
+            ),
+          ],
         ),
         const SizedBox(height: 24),
-        SettingsSectionHeader(title: context.l10n.settingsSectionConnection),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _apiUrlController,
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(
-            labelText: context.l10n.settingsClashApiUrlLabel,
-            prefixIcon: const Icon(Icons.dns_outlined),
-            hintText: AppSettings.defaultClashApiUrl,
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _secretController,
-          obscureText: true,
-          decoration: InputDecoration(
-            labelText: context.l10n.settingsClashApiSecretLabel,
-            prefixIcon: const Icon(Icons.key),
-            helperText: context.l10n.settingsClashSecretHelper,
-          ),
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            return DropdownButtonFormField<String>(
+        SettingsSection(
+          title: context.l10n.settingsSectionConnection,
+          children: <Widget>[
+            TextField(
+              controller: _apiUrlController,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: context.l10n.settingsClashApiUrlLabel,
+                prefixIcon: const Icon(Icons.dns_outlined),
+                hintText: AppSettings.defaultClashApiUrl,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _secretController,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: context.l10n.settingsClashApiSecretLabel,
+                prefixIcon: const Icon(Icons.key),
+                helperText: context.l10n.settingsClashSecretHelper,
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
               initialValue: _logLevel,
               decoration: InputDecoration(
                 labelText: context.l10n.settingsLogLevelLabel,
@@ -844,27 +961,27 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
                   _saveConnectionSettings();
                 }
               },
-            );
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(context.l10n.settingsSystemProxy),
-          subtitle: Text(context.l10n.settingsSystemProxySubtitle),
-          value: _enableSystemProxy,
-          onChanged: (bool value) {
-            setState(() {
-              _enableSystemProxy = value;
-            });
-            _saveConnectionSettings();
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(context.l10n.settingsAutomaticUpdates),
-          subtitle: Text(context.l10n.settingsAutomaticUpdatesSubtitle),
-          value: controller.settings.checkForUpdates,
-          onChanged: _saveCheckForUpdates,
+            ),
+            SettingsSwitchTile(
+              icon: Icons.public,
+              title: context.l10n.settingsSystemProxy,
+              subtitle: context.l10n.settingsSystemProxySubtitle,
+              value: _enableSystemProxy,
+              onChanged: (bool value) {
+                setState(() {
+                  _enableSystemProxy = value;
+                });
+                _saveConnectionSettings();
+              },
+            ),
+            SettingsSwitchTile(
+              icon: Icons.system_update_alt_outlined,
+              title: context.l10n.settingsAutomaticUpdates,
+              subtitle: context.l10n.settingsAutomaticUpdatesSubtitle,
+              value: controller.settings.checkForUpdates,
+              onChanged: _saveCheckForUpdates,
+            ),
+          ],
         ),
         const SizedBox(height: 24),
         SettingsSection(
@@ -928,9 +1045,9 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
               ),
             const SizedBox(height: 8),
             const Divider(height: 20),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.l10n.settingsAmoled),
+            SettingsSwitchTile(
+              icon: Icons.contrast,
+              title: context.l10n.settingsAmoled,
               value: themeController.amoled,
               onChanged: (bool value) => themeController.setAmoled(value),
             ),
@@ -949,7 +1066,8 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
 }
 
 /// Apps subpage: wraps the body-only [SettingsAppsTab] (formerly the Apps
-/// tab) in its own scaffold pushed from the settings menu.
+/// tab) in its own scaffold pushed from the settings menu. Only reachable on
+/// platforms with split tunneling (Android).
 class _AppsSettingsPage extends StatelessWidget {
   const _AppsSettingsPage();
 
@@ -992,7 +1110,7 @@ class _ThemeModeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return RadioListTile<ThemeMode>(
-      secondary: Icon(icon),
+      secondary: SettingsIconAvatar(icon: icon),
       title: Text(title),
       value: mode,
     );

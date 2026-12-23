@@ -30,9 +30,11 @@ import org.json.JSONObject
  * Flutter entry activity. Registers the `ghost_proxy/vpn` MethodChannel the
  * Dart side uses to drive the tun tunnel:
  *
- *  - `start(config, debug)` -> [TunVpnService.startVpn] (VPN consent is
+ *  - `start(config, debug, tun)` -> [TunVpnService.startVpn] (VPN consent is
  *    requested first because [VpnService.prepare] must be called from an
- *    Activity); `debug` toggles libbox's process debug flag.
+ *    Activity; `tun == false` runs proxy mode, skips the consent dialog and
+ *    only hosts the local proxy inbounds); `debug` toggles libbox's process
+ *    debug flag.
  *  - `stop()`        -> [handleStop]: cancels a start still waiting on VPN
  *    consent (its result is answered with `vpn_cancelled` exactly once),
  *    then [TunVpnService.stopVpn]
@@ -106,6 +108,7 @@ class MainActivity : FlutterActivity() {
                 "start" -> handleStart(
                     call.argument<String>("config"),
                     call.argument<Boolean>("debug") ?: false,
+                    call.argument<Boolean>("tun") ?: true,
                     result,
                 )
                 "stop" -> handleStop(result)
@@ -463,9 +466,22 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Queues a start that is waiting on the system VPN consent dialog. */
-    private fun handleStart(config: String?, debugLog: Boolean, result: MethodChannel.Result) {
+    private fun handleStart(
+        config: String?,
+        debugLog: Boolean,
+        useTun: Boolean,
+        result: MethodChannel.Result,
+    ) {
         if (config == null) {
             result.error("invalid_args", "start requires a 'config' string argument", null)
+            return
+        }
+        if (!useTun) {
+            // Proxy mode: the config carries no tun inbound, so libbox never
+            // requests the platform interface and the VPN consent dialog must
+            // not be shown. The service still hosts the box (and its local
+            // proxy inbounds) in the same foreground process.
+            TunVpnService.startVpn(applicationContext, config, debugLog, result)
             return
         }
         val consent = VpnService.prepare(this)

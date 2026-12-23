@@ -1070,17 +1070,59 @@ abstract class AppLocalizations {
   /// **'Password (optional)'**
   String get settingsPasswordLabel;
 
-  /// Settings section header for the Android VPN tun stack.
+  /// Settings section header for the TUN/proxy connection mode selector.
   ///
   /// In en, this message translates to:
-  /// **'VPN (Android)'**
-  String get settingsSectionVpn;
+  /// **'Connection mode'**
+  String get settingsConnectionMode;
 
-  /// Settings section description for the Android VPN tun stack.
+  /// Settings section description for the connection mode selector.
   ///
   /// In en, this message translates to:
-  /// **'TCP/IP stack of the tun interface the Android VPN service opens - applies on the next connect'**
-  String get settingsVpnSubtitle;
+  /// **'How other apps reach the proxy - applies on the next connect'**
+  String get settingsConnectionModeSubtitle;
+
+  /// Connection mode option label: route everything through a virtual interface.
+  ///
+  /// In en, this message translates to:
+  /// **'TUN'**
+  String get settingsConnectionModeTun;
+
+  /// Connection mode option label: only local proxy inbounds run.
+  ///
+  /// In en, this message translates to:
+  /// **'Proxy'**
+  String get settingsConnectionModeProxy;
+
+  /// Description of the TUN connection mode.
+  ///
+  /// In en, this message translates to:
+  /// **'All traffic through a virtual interface (VPN)'**
+  String get settingsConnectionModeTunHint;
+
+  /// Description of the proxy connection mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Apps use the local proxy ports themselves'**
+  String get settingsConnectionModeProxyHint;
+
+  /// Settings section header for the TUN tunnel stack.
+  ///
+  /// In en, this message translates to:
+  /// **'Tunnel'**
+  String get settingsSectionTunnel;
+
+  /// Settings section description for the TUN tunnel stack.
+  ///
+  /// In en, this message translates to:
+  /// **'TCP/IP stack of the tun interface the tunnel opens - applies on the next connect'**
+  String get settingsTunnelSubtitle;
+
+  /// Hint shown under the TUN settings on Linux about the required privileges.
+  ///
+  /// In en, this message translates to:
+  /// **'On Linux, TUN needs root: Ghost asks for your sudo password when connecting (or grant the binary CAP_NET_ADMIN once with setcap)'**
+  String get settingsLinuxTunHint;
 
   /// TUN stack dropdown label.
   ///
@@ -1091,7 +1133,7 @@ abstract class AppLocalizations {
   /// Helper text under the TUN stack dropdown.
   ///
   /// In en, this message translates to:
-  /// **'sing-box tun.stack (Android VPN only)'**
+  /// **'sing-box tun.stack (TUN mode only)'**
   String get settingsTunStackHelper;
 
   /// TUN stack dropdown subtitle for the system option.
@@ -2269,6 +2311,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Subscription'**
   String get dashboardSubscription;
+
+  /// Title of the Linux sudo password dialog used by TUN mode.
+  ///
+  /// In en, this message translates to:
+  /// **'Root access required'**
+  String get linuxSudoTitle;
+
+  /// Explanation in the Linux sudo password dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'TUN mode on Linux needs root privileges to create the tunnel interface. Enter your sudo password to connect.'**
+  String get linuxSudoMessage;
+
+  /// Label of the password field in the Linux sudo dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'sudo password'**
+  String get linuxSudoPasswordLabel;
+
+  /// Confirmation button of the Linux sudo password dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get linuxSudoConfirm;
 }
 
 class _AppLocalizationsDelegate

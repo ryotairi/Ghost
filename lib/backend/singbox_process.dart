@@ -43,6 +43,9 @@ class SingboxProcess {
     required this.onLog,
     this.workDir,
     this.onExit,
+    this.launcherExecutable,
+    this.launcherArguments = const <String>[],
+    this.stdinSecret,
   });
 
   /// Path to the sing-box executable (e.g. `assets/singbox/sing-box-linux-amd64`).
@@ -61,6 +64,23 @@ class SingboxProcess {
   /// Called once when the process exits on its own (not when stopped via
   /// [stop]).
   final SingboxExitCallback? onExit;
+
+  /// Optional launcher spawned INSTEAD of [binaryPath] - `sudo` for Linux
+  /// TUN mode. [launcherArguments] are placed before sing-box's own
+  /// `run -c ... -D ...` arguments and normally already contain [binaryPath]
+  /// after a `--` separator.
+  ///
+  /// sudo is a monitor process that keeps the caller's real uid and relays
+  /// signals to the command, so [stop]'s SIGTERM still reaches sing-box
+  /// through it (unlike pkexec, which setreuid(0,0)s itself and therefore
+  /// becomes unsignalable for the unprivileged app).
+  final String? launcherExecutable;
+  final List<String> launcherArguments;
+
+  /// Secret (the sudo password for `sudo -S`) written to stdin once, then
+  /// stdin is closed. It is NEVER logged: the log lines only ever carry the
+  /// executable name and pid.
+  final String? stdinSecret;
 
   Process? _process;
   SingboxProcessState _state = SingboxProcessState.stopped;
@@ -99,17 +119,42 @@ class SingboxProcess {
     final effectiveWorkDir = workDir ?? await defaultWorkDirectory();
     try {
       await Directory(effectiveWorkDir).create(recursive: true);
-      final process = await Process.start(binaryPath, <String>[
+      final String executable = launcherExecutable ?? binaryPath;
+      final List<String> arguments = <String>[
+        ...launcherArguments,
         'run',
         '-c',
         configPath,
         '-D',
         effectiveWorkDir,
-      ]);
+      ];
+      final process = await Process.start(executable, arguments);
       _process = process;
       _state = SingboxProcessState.running;
 
-      _log('[ghost_proxy] sing-box started (pid ${process.pid})');
+      _log(
+        '[ghost_proxy] sing-box started via $executable (pid ${process.pid})',
+      );
+
+      // `sudo -S` reads its password from stdin. Write it once and close the
+      // pipe: sudo then never blocks waiting for more input, and a wrong
+      // password fails immediately instead of re-prompting forever. The
+      // secret itself never reaches the log callbacks.
+      final String? secret = stdinSecret;
+      if (secret != null) {
+        try {
+          process.stdin.writeln(secret);
+          await process.stdin.flush();
+        } catch (error) {
+          _log('[ghost_proxy] failed to pass the sudo password: $error');
+        } finally {
+          try {
+            await process.stdin.close();
+          } catch (_) {
+            // The child may already be gone; the exit handler reports it.
+          }
+        }
+      }
 
       process.stdout
           .transform(utf8.decoder)

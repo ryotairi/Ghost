@@ -43,10 +43,12 @@
             </intent-filter>
         </activity>
 
-        <!-- The tun-mode VPN engine service. Not exported; only the system can
-             bind to it (BIND_VPN_SERVICE). It runs as a foreground service with
-             the "specialUse" type because a VPN tunnel does not match any of the
-             standard foreground service categories. -->
+        <!-- The sing-box engine service. In TUN mode it is the VpnService
+             hosting the tun; in proxy mode it only hosts the local proxy
+             inbounds (no VPN consent needed). Not exported; only the system
+             can bind to it (BIND_VPN_SERVICE). It runs as a foreground
+             service with the "specialUse" type because a VPN tunnel does not
+             match any of the standard foreground service categories. -->
         <service
             android:name=".TunVpnService"
             android:exported="false"

@@ -22,16 +22,24 @@ import java.lang.reflect.Method
 import java.net.InetAddress
 
 /**
- * Foreground [VpnService] hosting the sing-box tunnel on Android.
+ * Foreground [VpnService] hosting the sing-box engine on Android.
+ *
+ * Two modes share this service:
+ *  - TUN (default): the config carries a tun inbound, libbox requests the
+ *    platform tun through [establishTun] and the whole device is tunneled;
+ *  - Proxy: the config carries only local proxy inbounds, libbox never calls
+ *    [establishTun], and the service is started without the VPN consent
+ *    dialog (see MainActivity.handleStart). The same foreground process keeps
+ *    the box alive in the background.
  *
  * Lifecycle:
  *  1. The Flutter side calls the `ghost_proxy/vpn` MethodChannel (registered
- *     in [MainActivity]): `start(configJson, debug)` ->
+ *     in [MainActivity]): `start(configJson, debug, tun)` ->
  *     [Companion.startVpn] launches this service with the config.
  *  2. [onStartCommand] goes foreground, then hands the config to
  *     [LibboxCore.start]. libbox requests the tun interface through the
  *     platform interface, which is mirrored into [establishTun] here
- *     (VpnService.Builder).
+ *     (VpnService.Builder) - only in TUN mode.
  *  3. `stop` -> [Companion.stopVpn] asks [LibboxCore] to shut down, which
  *     triggers [closeTun] and [stopSelf].
  *

@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'connection_mode.dart';
 import 'routing_rule.dart';
 
 /// One local proxy inbound (mixed, http or socks) the user can enable.
@@ -404,6 +405,7 @@ class AppSettings {
     this.clashSecret = '',
     this.logLevel = defaultLogLevel,
     this.enableSystemProxy = false,
+    this.connectionMode = defaultConnectionMode,
     this.localInbounds = defaultLocalInbounds,
     this.dnsServers = defaultDnsServers,
     this.dnsStrategy = defaultDnsStrategy,
@@ -419,6 +421,12 @@ class AppSettings {
 
   static const String defaultClashApiUrl = 'http://127.0.0.1:9090';
   static const String defaultLogLevel = 'info';
+
+  /// Default connection mode id: tun (see [ConnectionMode.defaultMode]).
+  /// Every platform with a TUN implementation - Android and Linux - starts
+  /// there; platforms without one ignore the value and connect in proxy
+  /// mode (see PlatformCapabilities.effectiveMode).
+  static const String defaultConnectionMode = 'tun';
 
   /// Default DNS servers: the OS resolver first, then a plain udp/53
   /// fallback (Google's 8.8.8.8) that pins `dns.final` so Android gets a
@@ -503,6 +511,19 @@ class AppSettings {
   final String logLevel;
   final bool enableSystemProxy;
 
+  /// How traffic is captured, from [ConnectionMode] ids:
+  /// - `tun` (default): every connection goes through a virtual tun
+  ///   interface - the Android VpnService bridge, or the Linux sing-box
+  ///   subprocess (root / CAP_NET_ADMIN required there);
+  /// - `proxy`: only the local proxy inbounds run, no virtual interface.
+  ///
+  /// The value is persisted as chosen; platforms without a TUN path fall
+  /// back to proxy mode at connect time (PlatformCapabilities.effectiveMode).
+  final String connectionMode;
+
+  /// [connectionMode] as a normalized enum value.
+  ConnectionMode get mode => ConnectionMode.fromId(connectionMode);
+
   /// Local proxy inbounds your apps connect to; every enabled type runs
   /// simultaneously on its own port.
   final List<LocalInbound> localInbounds;
@@ -515,17 +536,19 @@ class AppSettings {
   final String dnsStrategy;
 
   /// Tun TCP/IP stack from [tunStacks] ('gvisor' default), injected into
-  /// the Android VPN path's tun inbound (see ensureAndroidVpnConfig in
-  /// lib/backend/config_merge.dart). Desktop ignores it (no tun inbound).
+  /// the tun inbound in TUN mode on Android and Linux (see
+  /// ensureConnectionConfig in lib/backend/config_merge.dart). Proxy mode
+  /// has no tun interface, so it ignores the setting.
   final String tunStack;
 
   /// Split tunneling mode from [splitTunnelModes] ('off' default), applied
-  /// to the injected Android VPN tun inbound by ensureAndroidVpnConfig:
+  /// to the injected Android VPN tun inbound by ensureConnectionConfig:
   /// mode `proxy` writes `include_package` from [splitTunnelPackages] minus
   /// the tunneling app itself, mode `bypass` writes `exclude_package` with
   /// the app itself forced in, and even 'off' still writes a
   /// `exclude_package` holding just the app itself (the self-exclusion
-  /// applies in every mode). Desktop ignores it (no tun inbound).
+  /// applies in every mode). Android only; other platforms and proxy mode
+  /// ignore it.
   final String splitTunnelMode;
 
   /// Installed-package names the Android split tunneling applies to. An
@@ -575,6 +598,7 @@ class AppSettings {
     String? clashSecret,
     String? logLevel,
     bool? enableSystemProxy,
+    String? connectionMode,
     List<LocalInbound>? localInbounds,
     List<DnsServer>? dnsServers,
     String? dnsStrategy,
@@ -592,6 +616,7 @@ class AppSettings {
       clashSecret: clashSecret ?? this.clashSecret,
       logLevel: logLevel ?? this.logLevel,
       enableSystemProxy: enableSystemProxy ?? this.enableSystemProxy,
+      connectionMode: connectionMode ?? this.connectionMode,
       localInbounds: localInbounds ?? this.localInbounds,
       dnsServers: dnsServers ?? this.dnsServers,
       dnsStrategy: dnsStrategy ?? this.dnsStrategy,
@@ -612,6 +637,7 @@ class AppSettings {
       'clashSecret': clashSecret,
       'logLevel': logLevel,
       'enableSystemProxy': enableSystemProxy,
+      'connectionMode': connectionMode,
       'localInbounds': <Object?>[
         for (final LocalInbound inbound in localInbounds) inbound.toJson(),
       ],
@@ -640,6 +666,9 @@ class AppSettings {
       enableSystemProxy: json['enableSystemProxy'] is bool
           ? json['enableSystemProxy']! as bool
           : false,
+      // Unknown/missing values normalize to tun (ConnectionMode.fromId):
+      // an older settings blob predates the field, and tun is the default.
+      connectionMode: ConnectionMode.fromId(json['connectionMode']).id,
       localInbounds: _localInboundsFromJson(json['localInbounds']),
       dnsServers: _dnsServersFromJson(json['dnsServers']),
       dnsStrategy: _dnsStrategyFromJson(json['dnsStrategy']),

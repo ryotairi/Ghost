@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 
 import '../backend/crypt_links.dart';
 import '../backend/device_identity.dart';
+import '../backend/platform_capabilities.dart';
 import '../backend/profile_store.dart';
 import '../backend/profile_sharing.dart';
 import '../backend/subscription_fetcher.dart';
@@ -60,11 +61,14 @@ class ProfilesPage extends StatelessWidget {
       appBar: AppBar(
         title: Text(context.l10n.navProfiles),
         actions: <Widget>[
-          IconButton(
-            tooltip: context.l10n.profilesScanQr,
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: () => _scanProfileQr(context),
-          ),
+          // The camera QR scanner only exists on Android; desktop builds
+          // hide the button instead of offering an action that cannot work.
+          if (PlatformCapabilities.current.supportsQrScanner)
+            IconButton(
+              tooltip: context.l10n.profilesScanQr,
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: () => _scanProfileQr(context),
+            ),
           IconButton(
             tooltip: context.l10n.profilesUpdateAll,
             icon: const Icon(Icons.sync),

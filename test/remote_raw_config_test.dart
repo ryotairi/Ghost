@@ -73,7 +73,11 @@ class _FakeVpnBridge implements VpnBridge {
   final List<String> startedConfigs = <String>[];
 
   @override
-  Future<void> start(String config, {bool debugLog = false}) async {
+  Future<void> start(
+    String config, {
+    bool debugLog = false,
+    bool useTun = true,
+  }) async {
     startedConfigs.add(config);
   }
 
