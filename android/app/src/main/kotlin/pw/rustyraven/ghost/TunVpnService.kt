@@ -18,6 +18,7 @@ import android.os.ParcelFileDescriptor
 import android.content.pm.ServiceInfo
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.lang.reflect.Method
 import java.net.InetAddress
 
@@ -51,11 +52,20 @@ class TunVpnService : VpnService() {
         const val NOTIFICATION_CHANNEL_ID = "ghost"
         const val NOTIFICATION_ID = 1
 
-        /** Intent extra carrying the raw sing-box JSON config. */
-        const val EXTRA_CONFIG = "ghost.proxy.extra.CONFIG"
-
         /** Intent extra carrying libbox's process debug flag (SetupOptions.Debug). */
         const val EXTRA_DEBUG = "ghost.proxy.extra.DEBUG"
+
+        /**
+         * Intent extra carrying the PATH of the JSON config file to load.
+         *
+         * The config itself must NEVER travel in an Intent: a large
+         * subscription produces hundreds of KB/MB of JSON, and Intent extras
+         * cross Binder (whose transaction buffer is shared and limited),
+         * causing "Large outgoing transaction", TransactionTooLargeException
+         * and a foreground-service start timeout. Only this small path string
+         * goes through Binder; the file is read by the service worker.
+         */
+        const val EXTRA_CONFIG_PATH = "ghost.proxy.extra.CONFIG_PATH"
 
         /**
          * Intent extra carrying the monotonically increasing start session id
@@ -189,6 +199,10 @@ class TunVpnService : VpnService() {
          * Launches [TunVpnService] with [configJson]. Callers must have
          * checked [VpnService.prepare] (see MainActivity). Never throws:
          * failures are reported to [result] and mirrored in [status].
+         *
+         * The JSON is first written to an app-private, per-session file and
+         * only its path is put into the service Intent. This keeps the Binder
+         * transaction tiny no matter how many servers the subscription has.
          */
         fun startVpn(
             context: Context,
@@ -200,8 +214,23 @@ class TunVpnService : VpnService() {
             // arriving between here and onCreate already marks this start
             // stale, and the queued service creation cannot publish later.
             val session = beginSession()
+            // One file per session: a quick reconnect can never make the old
+            // service read the NEW config while its own start is in flight.
+            val configFile = File(context.filesDir, "active_profile_$session.json")
+            try {
+                configFile.writeText(configJson)
+            } catch (error: Throwable) {
+                invalidateSessionIfCurrent(session)
+                setStatus("disconnected", session)
+                result?.error(
+                    "start_failed",
+                    "failed to write the tunnel config: ${error.message ?: error}",
+                    null,
+                )
+                return
+            }
             val intent = Intent(context, TunVpnService::class.java).apply {
-                putExtra(EXTRA_CONFIG, configJson)
+                putExtra(EXTRA_CONFIG_PATH, configFile.absolutePath)
                 putExtra(EXTRA_DEBUG, debugLog)
                 putExtra(EXTRA_SESSION, session)
             }
@@ -347,22 +376,47 @@ class TunVpnService : VpnService() {
     private var lastStartSession: Long = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val startIntent = intent
-        if (startIntent == null) {
-            // Missing session intent: no session can own this start.
+        val session = intent?.getLongExtra(EXTRA_SESSION, 0L) ?: 0L
+        val configPath = intent?.getStringExtra(EXTRA_CONFIG_PATH)
+        val debugLog = intent?.getBooleanExtra(EXTRA_DEBUG, false) ?: false
+
+        // Foreground FIRST and UNCONDITIONALLY, before session validation,
+        // file I/O or libbox: Android kills the app with
+        // ForegroundServiceDidNotStartInTimeException otherwise. Doing this
+        // only for an accepted session left a crash window for stale starts.
+        try {
+            ensureChannel()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Starting tunnel..."),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification("Starting tunnel..."))
+            }
+        } catch (error: Throwable) {
+            LibboxCore.publishError(
+                "vpn service: startForeground failed: ${error.message ?: error}",
+            )
+            if (session > 0L) {
+                runIfCurrentSession(session) {
+                    invalidateSessionIfCurrent(session)
+                    setStatus("disconnected", session)
+                }
+            }
             if (currentSession == 0L) {
                 closeTun()
             }
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val session = startIntent.getLongExtra(EXTRA_SESSION, 0L)
-        val config = startIntent.getStringExtra(EXTRA_CONFIG)
-        if (session <= 0L || config == null || !isCurrentSession(session)) {
+
+        if (intent == null || session <= 0L || configPath == null || !isCurrentSession(session)) {
             // Missing or superseded start: never touch the global engine or
             // a newer session's status/notification. Only this instance's own
             // tun is closed, and only when no newer session is current.
-            val malformedCurrent = config == null && isCurrentSession(session)
+            val malformedCurrent = configPath == null && isCurrentSession(session)
             if (malformedCurrent) {
                 invalidateSessionIfCurrent(session)
             }
@@ -375,28 +429,14 @@ class TunVpnService : VpnService() {
             }
             return START_NOT_STICKY
         }
-        val debugLog = startIntent.getBooleanExtra(EXTRA_DEBUG, false)
 
-        // Foreground first (within the 5s window) - starting libbox may
-        // block. The whole acceptance (current check, foreground
-        // notification, 'connecting') is atomic with session bookkeeping, so
-        // a stop/newer start cannot leave a stale 'connecting' or clobber a
-        // newer session's notification.
+        // The acceptance ('connecting') stays atomic with session bookkeeping,
+        // so a stop/newer start cannot leave a stale 'connecting' behind.
         val accepted = runIfCurrentSession(session) {
-            ensureChannel()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification("Starting tunnel..."),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, buildNotification("Starting tunnel..."))
-            }
             setStatus("connecting", session)
         }
         if (!accepted) {
-            // Superseded between the initial check and foreground: clean
+            // Superseded between the initial check and acceptance: clean
             // only this instance's tun, never a newer session's resources.
             if (currentSession == 0L) {
                 closeTun()
@@ -407,6 +447,16 @@ class TunVpnService : VpnService() {
         lastStartSession = session
         Thread {
             try {
+                // The potentially huge JSON never entered the Intent; read it
+                // here, OFF the main thread and AFTER startForeground.
+                val configFile = File(configPath)
+                val config = try {
+                    configFile.readText()
+                } finally {
+                    // libbox already has the string; no reason to leave a
+                    // second copy of the subscription on disk.
+                    configFile.delete()
+                }
                 LibboxCore.start(
                     this,
                     config,

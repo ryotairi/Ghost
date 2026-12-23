@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Ghost
+Comment=Proxy and VPN client powered by sing-box
+Exec=AppRun
+Icon=ghost
+Terminal=false
+Categories=Network;
+Keywords=proxy;vpn;sing-box;

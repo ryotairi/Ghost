@@ -226,6 +226,11 @@ class VpnServiceBridge implements VpnBridge {
   /// Invokes `start(config, debug, tun)` and resolves to the native result
   /// ("ok"), or null when the handler answers nothing.
   ///
+  /// The native side writes [config] to an app-private per-session file and
+  /// puts ONLY its path into the service Intent: large subscriptions must
+  /// never cross Binder as Intent extras (TransactionTooLargeException and
+  /// foreground-service start timeouts otherwise).
+  ///
   /// When [useTun] is false the native side skips the VPN consent flow
   /// (`VpnService.prepare`) because no tun interface will be established -
   /// proxy mode only hosts the local inbounds. [debugLog] toggles libbox's

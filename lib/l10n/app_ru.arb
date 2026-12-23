@@ -173,6 +173,7 @@
   "settingsSectionTunnel": "Туннель",
   "settingsTunnelSubtitle": "TCP/IP-стек tun-интерфейса, который открывает туннель - применяется при следующем подключении",
   "settingsLinuxTunHint": "В Linux для TUN нужен root: при подключении Ghost спросит пароль sudo (или один раз выдайте бинарнику CAP_NET_ADMIN через setcap)",
+  "settingsWindowsTunHint": "В Windows для TUN нужно запускать Ghost от имени администратора. Режим «Прокси» работает без прав администратора",
   "settingsTunStackLabel": "Стек TUN",
   "settingsTunStackHelper": "sing-box tun.stack (только режим TUN)",
   "settingsTunStackSystemHint": "system: стек ядра (нужен root)",

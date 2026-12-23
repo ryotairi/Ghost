@@ -613,6 +613,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'В Linux для TUN нужен root: при подключении Ghost спросит пароль sudo (или один раз выдайте бинарнику CAP_NET_ADMIN через setcap)';
 
   @override
+  String get settingsWindowsTunHint =>
+      'В Windows для TUN нужно запускать Ghost от имени администратора. Режим «Прокси» работает без прав администратора';
+
+  @override
   String get settingsTunStackLabel => 'Стек TUN';
 
   @override

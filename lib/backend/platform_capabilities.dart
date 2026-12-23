@@ -17,8 +17,11 @@ import 'connection_mode.dart';
 ///   split tunneling. Local proxy inbounds work as well (proxy mode).
 /// - Linux: TUN through the sing-box subprocess (root / `CAP_NET_ADMIN`) and
 ///   local proxy inbounds. No per-app split tunneling.
-/// - Everything else (Windows, macOS, iOS, web): no TUN path in this app, so
-///   only proxy mode is available and every TUN-specific row is hidden.
+/// - Windows: TUN through sing-box when Ghost runs as administrator, and
+///   local proxy inbounds without any privileges. No per-app split
+///   tunneling.
+/// - Everything else (macOS, iOS, web): no TUN path in this app, so only
+///   proxy mode is available and every TUN-specific row is hidden.
 @immutable
 class PlatformCapabilities {
   const PlatformCapabilities({
@@ -46,6 +49,15 @@ class PlatformCapabilities {
       case TargetPlatform.linux:
         return const PlatformCapabilities(
           platform: TargetPlatform.linux,
+          supportsTun: true,
+          supportsSplitTunnel: false,
+          usesVpnService: false,
+          supportsConnectionProbe: false,
+          supportsQrScanner: false,
+        );
+      case TargetPlatform.windows:
+        return const PlatformCapabilities(
+          platform: TargetPlatform.windows,
           supportsTun: true,
           supportsSplitTunnel: false,
           usesVpnService: false,
@@ -120,4 +132,6 @@ class PlatformCapabilities {
   bool get isAndroid => platform == TargetPlatform.android;
 
   bool get isLinux => platform == TargetPlatform.linux;
+
+  bool get isWindows => platform == TargetPlatform.windows;
 }

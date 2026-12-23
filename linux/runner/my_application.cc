@@ -42,7 +42,11 @@ static void my_application_activate(GApplication* application) {
     }
   }
 #endif
-  if (use_header_bar) {
+  const gchar* hide_titlebar = g_getenv("GHOST_HIDE_TITLEBAR");
+  if (hide_titlebar != nullptr && g_strcmp0(hide_titlebar, "1") == 0) {
+    gtk_window_set_decorated(window, FALSE);
+    g_setenv("GTK_CSD", "0", TRUE);
+  } else if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
     gtk_header_bar_set_title(header_bar, "Ghost");

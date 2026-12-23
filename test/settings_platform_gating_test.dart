@@ -7,8 +7,10 @@
 // - Linux hides the Android-only split-tunneling page, still offers the
 //   mode selector and shows the CAP_NET_ADMIN hint, and switching to Proxy
 //   hides the TUN-only rows and persists the choice;
-// - platforms without a TUN implementation (Windows here) hide both the
-//   split-tunneling page and every TUN-specific row.
+// - Windows offers the same TUN/proxy choice with an administrator hint,
+//   while Android-only rows stay hidden;
+// - platforms without a TUN implementation (macOS/iOS) hide every
+//   TUN-specific row.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -162,7 +164,7 @@ void main() {
     });
   });
 
-  testWidgets('Windows: every TUN-specific row is hidden', (
+  testWidgets('Windows: TUN/proxy is available, Android-only rows are hidden', (
     WidgetTester tester,
   ) async {
     await runForPlatform(TargetPlatform.windows, () async {
@@ -175,10 +177,10 @@ void main() {
       await openGeneral(tester);
 
       expect(find.text('Local proxy inbound'), findsOneWidget);
-      expect(find.text('Connection mode'), findsNothing);
-      expect(find.text('Tunnel'), findsNothing);
-      expect(find.textContaining('CAP_NET_ADMIN'), findsNothing);
-      // DNS and the shared switches stay available in proxy-only mode.
+      expect(find.text('Connection mode'), findsOneWidget);
+      expect(find.text('Tunnel'), findsOneWidget);
+      expect(find.textContaining('administrator'), findsOneWidget);
+      // DNS and the shared switches stay available too.
       expect(find.text('DNS'), findsOneWidget);
       expect(find.text('Sniffer'), findsOneWidget);
     });

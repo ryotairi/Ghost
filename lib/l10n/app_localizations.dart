@@ -1124,6 +1124,12 @@ abstract class AppLocalizations {
   /// **'On Linux, TUN needs root: Ghost asks for your sudo password when connecting (or grant the binary CAP_NET_ADMIN once with setcap)'**
   String get settingsLinuxTunHint;
 
+  /// Hint shown under the TUN settings on Windows about the required elevation.
+  ///
+  /// In en, this message translates to:
+  /// **'On Windows, TUN needs Ghost to run as administrator. Proxy mode works without administrator rights'**
+  String get settingsWindowsTunHint;
+
   /// TUN stack dropdown label.
   ///
   /// In en, this message translates to:

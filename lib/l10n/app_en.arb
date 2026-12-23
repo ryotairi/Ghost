@@ -763,6 +763,10 @@
   "@settingsLinuxTunHint": {
     "description": "Hint shown under the TUN settings on Linux about the required privileges."
   },
+  "settingsWindowsTunHint": "On Windows, TUN needs Ghost to run as administrator. Proxy mode works without administrator rights",
+  "@settingsWindowsTunHint": {
+    "description": "Hint shown under the TUN settings on Windows about the required elevation."
+  },
   "settingsTunStackLabel": "TUN stack",
   "@settingsTunStackLabel": {
     "description": "TUN stack dropdown label."

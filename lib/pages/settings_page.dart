@@ -831,6 +831,15 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
                   ),
                 ),
               ],
+              if (capabilities.isWindows) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  context.l10n.settingsWindowsTunHint,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 24),

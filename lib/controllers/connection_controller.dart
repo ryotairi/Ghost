@@ -19,6 +19,7 @@ import '../backend/profile_store.dart';
 import '../backend/server_selection.dart';
 import '../backend/singbox_process.dart';
 import '../backend/vpn_service_bridge.dart';
+import '../backend/windows_privileges.dart';
 import 'logs_controller.dart';
 import 'profiles_controller.dart';
 import 'settings_controller.dart';
@@ -50,6 +51,7 @@ class ConnectionController extends ChangeNotifier {
     PlatformCapabilities? capabilities,
     this.linuxElevation = const LinuxElevationService(),
     this.linuxCleanup = const LinuxSingboxCleanup(),
+    this.windowsPrivileges = const WindowsPrivileges(),
     this.apiReadinessTimeout = const Duration(seconds: 15),
     this.vpnStatusPollInterval = const Duration(seconds: 2),
   }) : _vpnBridgeOverride = vpnBridge,
@@ -108,6 +110,9 @@ class ConnectionController extends ChangeNotifier {
   /// Stops orphaned sing-box processes from an earlier Linux app run before
   /// a new one is spawned. Injectable for tests.
   final LinuxSingboxCleanup linuxCleanup;
+
+  /// Administrator check for Windows TUN mode. Injectable for tests.
+  final WindowsPrivileges windowsPrivileges;
 
   /// Password prompt used when Linux TUN mode needs sudo without cached
   /// credentials. Wired by the UI shell (see `GhostShell`); returning null
@@ -327,6 +332,19 @@ class ConnectionController extends ChangeNotifier {
             return;
           }
         }
+      }
+      // Windows TUN likewise needs privileges, but the elevation boundary is
+      // the Ghost process itself: sing-box is spawned directly only after an
+      // administrator check. Proxy mode never reaches this check.
+      if (capabilities.isWindows && usesTun) {
+        await windowsPrivileges.ensureAdministrator();
+        if (generation != _generation) {
+          return;
+        }
+        _logs.append(
+          type: 'info',
+          payload: 'Windows TUN privileges: running as administrator',
+        );
       }
       final SingboxProcess process = SingboxProcess(
         binaryPath: binaryPath,

@@ -611,6 +611,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'On Linux, TUN needs root: Ghost asks for your sudo password when connecting (or grant the binary CAP_NET_ADMIN once with setcap)';
 
   @override
+  String get settingsWindowsTunHint =>
+      'On Windows, TUN needs Ghost to run as administrator. Proxy mode works without administrator rights';
+
+  @override
   String get settingsTunStackLabel => 'TUN stack';
 
   @override

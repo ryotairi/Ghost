@@ -16,6 +16,10 @@
 # is needed at all:
 #   sudo setcap cap_net_admin,cap_net_raw+ep assets/singbox/sing-box-linux-amd64
 # Proxy mode works without any capability.
+#
+# Windows TUN mode: run Ghost itself as administrator (sing-box needs an
+# elevated process for wintun/route setup). Windows proxy mode needs no
+# elevation.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

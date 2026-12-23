@@ -127,9 +127,22 @@ void main() {
       expect(caps.effectiveMode(ConnectionMode.tun), ConnectionMode.tun);
     });
 
+    test('Windows supports TUN when elevated, without split tunneling', () {
+      final PlatformCapabilities caps = PlatformCapabilities.forPlatform(
+        TargetPlatform.windows,
+      );
+      expect(caps.supportsTun, isTrue);
+      expect(caps.supportsSplitTunnel, isFalse);
+      expect(caps.usesVpnService, isFalse);
+      expect(caps.supportsConnectionProbe, isFalse);
+      expect(caps.supportsQrScanner, isFalse);
+      expect(caps.supportsModeChoice, isTrue);
+      expect(caps.isWindows, isTrue);
+      expect(caps.effectiveMode(ConnectionMode.tun), ConnectionMode.tun);
+    });
+
     test('platforms without a TUN path fall back to proxy only', () {
       for (final TargetPlatform platform in <TargetPlatform>[
-        TargetPlatform.windows,
         TargetPlatform.macOS,
         TargetPlatform.iOS,
       ]) {
