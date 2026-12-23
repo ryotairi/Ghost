@@ -555,7 +555,7 @@ class _FlatGroupHeader extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
         leading: _groupLeadingBadge(colors, icon, active: active),
         title: Text(
           title,
@@ -738,11 +738,12 @@ class _ServerTile extends StatelessWidget {
     // decoded description. Selection, delay callbacks and every key below
     // keep working on the RAW tag.
     final String? description = serverDescriptionOf(server.tag);
-    // No inner horizontal inset: the selected background covers the whole
-    // server element. The parent card owns margin, radius and clipping.
+    // The selected background still covers the whole server element; the
+    // 16dp content inset matches the subscription headers and Dashboard's
+    // other cards. The parent card owns margin, radius and clipping.
     return ListTile(
       dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       shape: const RoundedRectangleBorder(
         borderRadius: GhostShape.mediumRadius,
       ),

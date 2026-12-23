@@ -60,6 +60,7 @@ class ProfilesPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(context.l10n.navProfiles),
+        actionsPadding: const EdgeInsets.only(right: 16),
         actions: <Widget>[
           // The camera QR scanner only exists on Android; desktop builds
           // hide the button instead of offering an action that cannot work.
@@ -430,7 +431,7 @@ class _ProfileTile extends StatelessWidget {
     final ProfilesController controller = context.watch<ProfilesController>();
     final bool isActive = controller.activeProfileId == profile.id;
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       child: GestureDetector(
         onLongPressStart: (LongPressStartDetails details) {
           unawaited(

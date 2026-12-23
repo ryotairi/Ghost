@@ -405,6 +405,36 @@ void main() {
     },
   );
 
+  testWidgets('dashboard app-bar actions and content share the 16dp inset', (
+    WidgetTester tester,
+  ) async {
+    await seedBoth();
+    await pumpDashboard(tester);
+
+    final double viewportWidth = tester
+        .getSize(find.byType(DashboardPage))
+        .width;
+    // Last app-bar action: its 48dp tap target ends 16dp from the right
+    // edge, so the glyph sits on the same inset as the section content.
+    final Finder addButton = find.ancestor(
+      of: find.byIcon(Icons.add),
+      matching: find.byType(IconButton),
+    );
+    final Finder editButton = find.ancestor(
+      of: find.byIcon(Icons.edit_outlined),
+      matching: find.byType(IconButton),
+    );
+    expect(
+      viewportWidth - tester.getRect(addButton).right,
+      moreOrLessEquals(16, epsilon: 0.1),
+    );
+    // The Profiles edit action's tap target ends on exactly the same line.
+    expect(
+      tester.getRect(addButton).right,
+      moreOrLessEquals(tester.getRect(editButton).right, epsilon: 0.1),
+    );
+  });
+
   testWidgets('Manage profiles opens the existing ProfilesPage', (
     WidgetTester tester,
   ) async {

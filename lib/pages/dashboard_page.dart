@@ -375,6 +375,10 @@ class _DashboardPageState extends State<DashboardPage> {
         // Product name in the page header; the navigation destination keeps
         // its localized Dashboard/Обзор label.
         title: const Text('Ghost'),
+        // Match the 16dp content inset below. Without this the last action's
+        // 48dp tap target reaches the window edge while the Profiles edit
+        // action stops 16dp earlier, making the two rows visibly misaligned.
+        actionsPadding: const EdgeInsets.only(right: 16),
         actions: <Widget>[
           IconButton(
             tooltip: context.l10n.profilesUpdateAll,

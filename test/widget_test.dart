@@ -10,8 +10,10 @@
 // test uses `setMockInitialValues` so no platform channel is touched. Every
 // page in the shell watches one of the ChangeNotifiers below, so the whole
 // provider stack from `main()` is required here.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ghost_proxy/backend/app_links.dart';
 import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
 import 'package:ghost_proxy/backend/update_checker.dart';
@@ -20,6 +22,9 @@ import 'package:ghost_proxy/controllers/logs_controller.dart';
 import 'package:ghost_proxy/controllers/profiles_controller.dart';
 import 'package:ghost_proxy/controllers/settings_controller.dart';
 import 'package:ghost_proxy/main.dart';
+import 'package:ghost_proxy/pages/dashboard_page.dart';
+import 'package:ghost_proxy/pages/desktop_content.dart';
+import 'package:ghost_proxy/pages/settings_page.dart';
 import 'package:ghost_proxy/theme.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
@@ -93,5 +98,54 @@ void main() {
       find.byType(NavigationRail),
     );
     expect(rail.destinations, hasLength(2));
+  });
+
+  testWidgets('wide desktop shell centers Dashboard and Settings in a column', (
+    WidgetTester tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        telegramPromptStorageKey: true,
+      });
+      final SharedPreferences preferences =
+          await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: buildProviders(preferences),
+          child: GhostApp(updateChecker: buildNoUpdateChecker()),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 3));
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+
+      final Rect contentArea = tester.getRect(
+        find.ancestor(
+          of: find.byType(SettingsPage),
+          matching: find.byType(DesktopContent),
+        ),
+      );
+      for (final Type pageType in <Type>[DashboardPage, SettingsPage]) {
+        final Rect rect = tester.getRect(
+          find.byType(pageType, skipOffstage: false),
+        );
+        expect(
+          rect.width,
+          moreOrLessEquals(DesktopContent.maxContentWidth, epsilon: 0.1),
+          reason: '$pageType must not stretch across the desktop window',
+        );
+        expect(
+          rect.left - contentArea.left,
+          moreOrLessEquals(contentArea.right - rect.right, epsilon: 0.1),
+          reason: '$pageType must be centered inside the shell content area',
+        );
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

@@ -7,6 +7,7 @@ import 'package:ghost_proxy/utils/l10n.dart';
 import 'package:provider/provider.dart';
 
 import '../backend/device_identity.dart';
+import 'desktop_content.dart';
 import 'settings_section.dart';
 
 /// Device identity page (settings menu "Device identity"): shows the
@@ -177,132 +178,134 @@ class _SettingsDeviceIdentityPageState
     final String hwid = identity.hwid;
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.settingsDeviceIdentity)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: <Widget>[
-          // Hardware ID section: the generated HWID with copy and reset.
-          SettingsSection(
-            title: context.l10n.settingsDeviceHwidSection,
-            children: <Widget>[
-              ListTile(
-                title: Text(context.l10n.settingsDeviceHwid),
-                subtitle: Text(
-                  hwid,
-                  style: const TextStyle(fontFamily: 'monospace'),
-                ),
-                trailing: IconButton(
-                  tooltip: context.l10n.settingsDeviceHwidCopy,
-                  icon: const Icon(Icons.copy),
-                  onPressed: () => _copyHwid(context),
-                ),
-              ),
-              ListTile(
-                subtitle: Text(
-                  context.l10n.settingsDeviceHwidSubtitle,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+      body: DesktopContent(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            // Hardware ID section: the generated HWID with copy and reset.
+            SettingsSection(
+              title: context.l10n.settingsDeviceHwidSection,
+              children: <Widget>[
+                ListTile(
+                  title: Text(context.l10n.settingsDeviceHwid),
+                  subtitle: Text(
+                    hwid,
+                    style: const TextStyle(fontFamily: 'monospace'),
+                  ),
+                  trailing: IconButton(
+                    tooltip: context.l10n.settingsDeviceHwidCopy,
+                    icon: const Icon(Icons.copy),
+                    onPressed: () => _copyHwid(context),
                   ),
                 ),
-                trailing: FilledButton.tonalIcon(
-                  onPressed: () => _resetHwid(context),
-                  icon: const Icon(Icons.restart_alt),
-                  label: Text(context.l10n.settingsDeviceHwidReset),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          // Device values section: the model/OS/OS-version overrides.
-          SettingsSection(
-            title: context.l10n.settingsDeviceSection,
-            children: <Widget>[
-              TextField(
-                controller: _modelController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.settingsDeviceModel,
-                  hintText: controller.realDevice?.model ?? '',
-                  helperText: context.l10n.settingsDeviceOverrideHint,
-                ),
-                onChanged: (String value) =>
-                    _saveOverride(identity, modelOverride: value.trim()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _osController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.settingsDeviceOs,
-                  hintText: controller.realDevice?.os ?? '',
-                  helperText: context.l10n.settingsDeviceOverrideHint,
-                ),
-                onChanged: (String value) =>
-                    _saveOverride(identity, osOverride: value.trim()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _osVersionController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.settingsDeviceOsVersion,
-                  hintText: controller.realDevice?.osVersion ?? '',
-                  helperText: context.l10n.settingsDeviceOverrideHint,
-                ),
-                onChanged: (String value) =>
-                    _saveOverride(identity, osVersionOverride: value.trim()),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          // User-Agent section: override (or default), quick templates and
-          // the actually-sent value.
-          SettingsSection(
-            title: context.l10n.settingsDeviceUserAgentSection,
-            children: <Widget>[
-              TextField(
-                controller: _userAgentController,
-                decoration: InputDecoration(
-                  labelText: context.l10n.settingsDeviceUserAgent,
-                  hintText: controller.effectiveUserAgent,
-                  helperText: context.l10n.settingsDeviceUserAgentHelper,
-                ),
-                onChanged: (String value) =>
-                    _saveOverride(identity, userAgentOverride: value.trim()),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                context.l10n.settingsDeviceUserAgentTemplates,
-                style: textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: <Widget>[
-                    for (final String template in _userAgentTemplates)
-                      ActionChip(
-                        label: Text(template),
-                        onPressed: () => _applyTemplate(identity, template),
-                      ),
-                  ],
-                ),
-              ),
-              if (identity.userAgentOverride != null &&
-                  identity.userAgentOverride!.trim().isNotEmpty) ...<Widget>[
-                const SizedBox(height: 12),
-                Text(
-                  context.l10n.settingsDeviceUserAgentResolved(
-                    controller.effectiveUserAgent,
+                ListTile(
+                  subtitle: Text(
+                    context.l10n.settingsDeviceHwidSubtitle,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+                  trailing: FilledButton.tonalIcon(
+                    onPressed: () => _resetHwid(context),
+                    icon: const Icon(Icons.restart_alt),
+                    label: Text(context.l10n.settingsDeviceHwidReset),
                   ),
                 ),
               ],
-            ],
-          ),
-        ],
+            ),
+            const SizedBox(height: 24),
+            // Device values section: the model/OS/OS-version overrides.
+            SettingsSection(
+              title: context.l10n.settingsDeviceSection,
+              children: <Widget>[
+                TextField(
+                  controller: _modelController,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.settingsDeviceModel,
+                    hintText: controller.realDevice?.model ?? '',
+                    helperText: context.l10n.settingsDeviceOverrideHint,
+                  ),
+                  onChanged: (String value) =>
+                      _saveOverride(identity, modelOverride: value.trim()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _osController,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.settingsDeviceOs,
+                    hintText: controller.realDevice?.os ?? '',
+                    helperText: context.l10n.settingsDeviceOverrideHint,
+                  ),
+                  onChanged: (String value) =>
+                      _saveOverride(identity, osOverride: value.trim()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _osVersionController,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.settingsDeviceOsVersion,
+                    hintText: controller.realDevice?.osVersion ?? '',
+                    helperText: context.l10n.settingsDeviceOverrideHint,
+                  ),
+                  onChanged: (String value) =>
+                      _saveOverride(identity, osVersionOverride: value.trim()),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            // User-Agent section: override (or default), quick templates and
+            // the actually-sent value.
+            SettingsSection(
+              title: context.l10n.settingsDeviceUserAgentSection,
+              children: <Widget>[
+                TextField(
+                  controller: _userAgentController,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.settingsDeviceUserAgent,
+                    hintText: controller.effectiveUserAgent,
+                    helperText: context.l10n.settingsDeviceUserAgentHelper,
+                  ),
+                  onChanged: (String value) =>
+                      _saveOverride(identity, userAgentOverride: value.trim()),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  context.l10n.settingsDeviceUserAgentTemplates,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      for (final String template in _userAgentTemplates)
+                        ActionChip(
+                          label: Text(template),
+                          onPressed: () => _applyTemplate(identity, template),
+                        ),
+                    ],
+                  ),
+                ),
+                if (identity.userAgentOverride != null &&
+                    identity.userAgentOverride!.trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Text(
+                    context.l10n.settingsDeviceUserAgentResolved(
+                      controller.effectiveUserAgent,
+                    ),
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

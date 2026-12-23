@@ -21,6 +21,7 @@ import 'controllers/profiles_controller.dart';
 import 'controllers/settings_controller.dart';
 import 'pages/app_update_dialog.dart';
 import 'pages/dashboard_page.dart';
+import 'pages/desktop_content.dart';
 import 'pages/linux_sudo_dialog.dart';
 import 'pages/settings_page.dart';
 import 'theme.dart';
@@ -507,14 +508,18 @@ class _GhostShellState extends State<GhostShell> {
                 ),
                 const VerticalDivider(width: 1, thickness: 1),
                 Expanded(
-                  child: IndexedStack(index: _index, children: _pages),
+                  child: DesktopContent(
+                    child: IndexedStack(index: _index, children: _pages),
+                  ),
                 ),
               ],
             ),
           );
         }
         return Scaffold(
-          body: IndexedStack(index: _index, children: _pages),
+          body: DesktopContent(
+            child: IndexedStack(index: _index, children: _pages),
+          ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _index,
             onDestinationSelected: _select,

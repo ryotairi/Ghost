@@ -18,6 +18,7 @@ import '../controllers/settings_controller.dart';
 import '../theme.dart';
 import 'app_update_dialog.dart';
 import 'connections_page.dart';
+import 'desktop_content.dart';
 import 'logs_page.dart';
 import 'settings_apps_tab.dart';
 import 'settings_device_identity_page.dart';
@@ -82,81 +83,83 @@ class SettingsPage extends StatelessWidget {
     final PlatformCapabilities capabilities = PlatformCapabilities.current;
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.navSettings)),
-      body: Column(
-        children: <Widget>[
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              children: <Widget>[
-                // Grouped cards with icon avatars, the ExteraNext settings
-                // list style (Material + ListDivider rows).
-                SettingsTileGroup(
-                  children: <Widget>[
-                    _SettingsEntry(
-                      icon: Icons.tune,
-                      title: context.l10n.settingsTabGeneral,
-                      page: const _GeneralSettingsPage(),
-                    ),
-                    _SettingsEntry(
-                      icon: Icons.fingerprint,
-                      title: context.l10n.settingsDeviceIdentity,
-                      page: const SettingsDeviceIdentityPage(),
-                    ),
-                    // Split tunneling is enforced through the Android
-                    // VpnService package filters, so the page is
-                    // Android-only.
-                    if (capabilities.supportsSplitTunnel)
+      body: DesktopContent(
+        child: Column(
+          children: <Widget>[
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                children: <Widget>[
+                  // Grouped cards with icon avatars, the ExteraNext settings
+                  // list style (Material + ListDivider rows).
+                  SettingsTileGroup(
+                    children: <Widget>[
                       _SettingsEntry(
-                        icon: Icons.apps,
-                        title: context.l10n.settingsTabApps,
-                        page: const _AppsSettingsPage(),
+                        icon: Icons.tune,
+                        title: context.l10n.settingsTabGeneral,
+                        page: const _GeneralSettingsPage(),
                       ),
-                    _SettingsEntry(
-                      icon: Icons.alt_route,
-                      title: context.l10n.settingsTabRoutes,
-                      page: const _RoutesSettingsPage(),
-                    ),
-                    _SettingsEntry(
-                      icon: Icons.lan,
-                      title: context.l10n.navConnections,
-                      page: const ConnectionsPage(),
-                    ),
-                    _SettingsEntry(
-                      icon: Icons.receipt_long,
-                      title: context.l10n.navLogs,
-                      page: const LogsPage(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                SettingsTileGroup(
-                  children: <Widget>[
-                    _CheckUpdatesTile(
-                      updateChecker: updateChecker,
-                      urlOpener: urlOpener,
-                    ),
-                    SettingsTile(
-                      icon: Icons.info_outline,
-                      title: context.l10n.settingsAboutThisApp,
-                      onTap: () => _showAbout(context),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          // Centered footer pinned below the menu list: the app's Telegram
-          // channel.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-            child: Center(
-              child: TextButton(
-                onPressed: () => _openTelegram(context),
-                child: Text(context.l10n.settingsTelegramChannel),
+                      _SettingsEntry(
+                        icon: Icons.fingerprint,
+                        title: context.l10n.settingsDeviceIdentity,
+                        page: const SettingsDeviceIdentityPage(),
+                      ),
+                      // Split tunneling is enforced through the Android
+                      // VpnService package filters, so the page is
+                      // Android-only.
+                      if (capabilities.supportsSplitTunnel)
+                        _SettingsEntry(
+                          icon: Icons.apps,
+                          title: context.l10n.settingsTabApps,
+                          page: const _AppsSettingsPage(),
+                        ),
+                      _SettingsEntry(
+                        icon: Icons.alt_route,
+                        title: context.l10n.settingsTabRoutes,
+                        page: const _RoutesSettingsPage(),
+                      ),
+                      _SettingsEntry(
+                        icon: Icons.lan,
+                        title: context.l10n.navConnections,
+                        page: const ConnectionsPage(),
+                      ),
+                      _SettingsEntry(
+                        icon: Icons.receipt_long,
+                        title: context.l10n.navLogs,
+                        page: const LogsPage(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SettingsTileGroup(
+                    children: <Widget>[
+                      _CheckUpdatesTile(
+                        updateChecker: updateChecker,
+                        urlOpener: urlOpener,
+                      ),
+                      SettingsTile(
+                        icon: Icons.info_outline,
+                        title: context.l10n.settingsAboutThisApp,
+                        onTap: () => _showAbout(context),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
+            // Centered footer pinned below the menu list: the app's Telegram
+            // channel.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+              child: Center(
+                child: TextButton(
+                  onPressed: () => _openTelegram(context),
+                  child: Text(context.l10n.settingsTelegramChannel),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -689,7 +692,9 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     final ThemeController themeController = context.watch<ThemeController>();
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.settingsTabGeneral)),
-      body: _buildGeneralTab(colorScheme, textTheme, themeController),
+      body: DesktopContent(
+        child: _buildGeneralTab(colorScheme, textTheme, themeController),
+      ),
     );
   }
 
@@ -1084,7 +1089,7 @@ class _AppsSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.settingsTabApps)),
-      body: const SettingsAppsTab(),
+      body: const DesktopContent(child: SettingsAppsTab()),
     );
   }
 }
@@ -1098,7 +1103,7 @@ class _RoutesSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(context.l10n.settingsTabRoutes)),
-      body: const SettingsRoutesTab(),
+      body: const DesktopContent(child: SettingsRoutesTab()),
     );
   }
 }
