@@ -10,6 +10,7 @@ import '../backend/clash_api_client.dart';
 import '../backend/profile_store.dart';
 import '../controllers/connection_controller.dart';
 import '../controllers/profiles_controller.dart';
+import '../controllers/settings_controller.dart';
 import '../utils/l10n.dart';
 import 'server_selection_view.dart';
 
@@ -54,7 +55,6 @@ class GroupsPage extends StatefulWidget {
 }
 
 class _GroupsPageState extends State<GroupsPage> {
-  static const String _delayTestUrl = 'https://www.gstatic.com/generate_204';
   static const int _testAllConcurrency = 6;
 
   List<ProxyGroup>? _groups;
@@ -294,13 +294,17 @@ class _GroupsPageState extends State<GroupsPage> {
     if (client == null || members.isEmpty) {
       return;
     }
+    final String delayTestUrl = context
+        .read<SettingsController>()
+        .settings
+        .effectiveDelayTestUrl;
     setState(() {
       _testing.addAll(members);
     });
     final List<String> queue = members.toList(growable: false);
     final List<Future<void>> workers = <Future<void>>[];
     for (int start = 0; start < _testAllConcurrency; start++) {
-      workers.add(_measureQueue(queue, start, client));
+      workers.add(_measureQueue(queue, start, client, delayTestUrl));
     }
     await Future.wait(workers);
     if (!mounted) {
@@ -315,6 +319,7 @@ class _GroupsPageState extends State<GroupsPage> {
     List<String> queue,
     int offset,
     ClashApiClient client,
+    String delayTestUrl,
   ) async {
     for (
       int index = offset;
@@ -325,7 +330,7 @@ class _GroupsPageState extends State<GroupsPage> {
       try {
         final DelayResult result = await client.getProxyDelay(
           member,
-          url: _delayTestUrl,
+          url: delayTestUrl,
         );
         if (!mounted) {
           return;

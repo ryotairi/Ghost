@@ -691,6 +691,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Leave empty when the API has no secret';
 
   @override
+  String get settingsDelayTestUrlLabel => 'Server check URL';
+
+  @override
+  String settingsDelayTestUrlHelper(String url) {
+    return 'Used by ping checks in the server list. Leave empty to use $url.';
+  }
+
+  @override
   String get settingsLogLevelLabel => 'Log level';
 
   @override

@@ -190,6 +190,60 @@ void main() {
     expect(find.text('Add rule'), findsOneWidget);
   });
 
+  testWidgets('General: custom server check URL persists', (
+    WidgetTester tester,
+  ) async {
+    final double physicalHeight = tester.view.physicalSize.height;
+    final double physicalWidth = tester.view.physicalSize.width;
+    final double ratio = tester.view.devicePixelRatio;
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = Size(physicalWidth, physicalHeight);
+      tester.view.devicePixelRatio = ratio;
+    });
+
+    await tester.pumpWidget(buildHost(preferences, settings));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('General'));
+    await tester.pumpAndSettle();
+
+    final Finder field = find.byKey(
+      const ValueKey<String>('settings-delay-test-url'),
+    );
+    expect(field, findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'https://example.com/check');
+    await tester.pumpAndSettle();
+
+    expect(settings.settings.delayTestUrl, 'https://example.com/check');
+    expect(
+      settings.settings.effectiveDelayTestUrl,
+      'https://example.com/check',
+    );
+
+    // The persisted blob round-trips through the real store path.
+    final SettingsController reloaded = SettingsController(
+      store: AppSettingsStore(preferences: preferences),
+    );
+    await reloaded.load();
+    expect(reloaded.settings.delayTestUrl, 'https://example.com/check');
+    expect(
+      reloaded.settings.effectiveDelayTestUrl,
+      'https://example.com/check',
+    );
+
+    // An empty field is allowed and falls back to the built-in target.
+    await tester.enterText(field, '');
+    await tester.pumpAndSettle();
+    expect(settings.settings.delayTestUrl, isEmpty);
+    expect(
+      settings.settings.effectiveDelayTestUrl,
+      AppSettings.defaultDelayTestUrl,
+    );
+  });
+
   testWidgets('Apps subpage: the mode toggle persists immediately', (
     WidgetTester tester,
   ) async {

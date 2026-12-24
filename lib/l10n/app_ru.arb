@@ -198,6 +198,8 @@
   "settingsClashApiUrlLabel": "Clash API URL",
   "settingsClashApiSecretLabel": "Секрет Clash API",
   "settingsClashSecretHelper": "Оставьте пустым, если у API нет секрета",
+  "settingsDelayTestUrlLabel": "URL проверки серверов",
+  "settingsDelayTestUrlHelper": "Используется при проверке пинга в списке серверов. Пустое поле — {url}.",
   "settingsLogLevelLabel": "Уровень логирования",
   "settingsSystemProxy": "Включить системный прокси",
   "settingsSystemProxySubtitle": "Направляет системный прокси ОС на mixed-порт, пока есть активное подключение",

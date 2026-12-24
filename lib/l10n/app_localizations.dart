@@ -1274,6 +1274,18 @@ abstract class AppLocalizations {
   /// **'Leave empty when the API has no secret'**
   String get settingsClashSecretHelper;
 
+  /// URL field label for the server-list ping/delay test target.
+  ///
+  /// In en, this message translates to:
+  /// **'Server check URL'**
+  String get settingsDelayTestUrlLabel;
+
+  /// Helper text under the delay test URL field; {url} is the built-in default.
+  ///
+  /// In en, this message translates to:
+  /// **'Used by ping checks in the server list. Leave empty to use {url}.'**
+  String settingsDelayTestUrlHelper(String url);
+
   /// Log level dropdown label.
   ///
   /// In en, this message translates to:

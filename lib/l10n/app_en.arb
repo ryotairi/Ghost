@@ -867,6 +867,17 @@
   "@settingsClashSecretHelper": {
     "description": "Helper text under the Clash API secret field."
   },
+  "settingsDelayTestUrlLabel": "Server check URL",
+  "@settingsDelayTestUrlLabel": {
+    "description": "URL field label for the server-list ping/delay test target."
+  },
+  "settingsDelayTestUrlHelper": "Used by ping checks in the server list. Leave empty to use {url}.",
+  "@settingsDelayTestUrlHelper": {
+    "description": "Helper text under the delay test URL field; {url} is the built-in default.",
+    "placeholders": {
+      "url": { "type": "String" }
+    }
+  },
   "settingsLogLevelLabel": "Log level",
   "@settingsLogLevelLabel": {
     "description": "Log level dropdown label."

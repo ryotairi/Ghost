@@ -668,6 +668,32 @@ void main() {
     },
   );
 
+  testWidgets('connected: ping uses the configured server check URL', (
+    WidgetTester tester,
+  ) async {
+    await settings.update(
+      settings.settings.copyWith(delayTestUrl: 'https://example.com/check'),
+    );
+    final _FakeClashApiClient fakeClient = await pumpConnectedDashboard(
+      tester,
+      activeId: 'sub-1',
+    );
+    fakeClient.nextResults['subs-alpha'] = const DelayResult(
+      success: true,
+      delayMs: 42,
+    );
+
+    await selectGroup(tester, 'sub-1');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('server-delay-sub-1-subs-alpha')),
+    );
+    await tester.pump();
+    expect(fakeClient.delayCalls.single.url, 'https://example.com/check');
+    fakeClient.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('42 ms'), findsOneWidget);
+  });
+
   testWidgets('connected: a failed probe renders the Timeout badge', (
     WidgetTester tester,
   ) async {

@@ -74,8 +74,8 @@ class _DashboardPageState extends State<DashboardPage> {
   /// the first group". A profile id or [serverSelectionUngroupedId].
   String? _selectedGroupId;
 
-  /// Probe URL for the per-server delay tests (same as the Groups page's).
-  static const String _delayTestUrl = 'https://www.gstatic.com/generate_204';
+  /// Probe URL for the per-server delay tests (configurable in Settings,
+  /// defaults to [AppSettings.defaultDelayTestUrl]).
   static const int _subscriptionTestConcurrency = 6;
 
   /// Latest per-tag delay measurements for the ACTIVE profile's picker rows.
@@ -166,6 +166,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final ProfilesController profiles = context.read<ProfilesController>();
     final ConnectionController connection = context
         .read<ConnectionController>();
+    final String delayTestUrl = context
+        .read<SettingsController>()
+        .settings
+        .effectiveDelayTestUrl;
     final ClashApiClient? client = connection.client;
     final String tag = server.tag;
     if (client == null || profiles.activeProfileId != profile.id) {
@@ -180,7 +184,7 @@ class _DashboardPageState extends State<DashboardPage> {
     try {
       final DelayResult result = await client.getProxyDelay(
         tag,
-        url: _delayTestUrl,
+        url: delayTestUrl,
       );
       if (!_validCompletion(connection, client, profiles, profile.id)) {
         return;
@@ -213,6 +217,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final ProfilesController profiles = context.read<ProfilesController>();
     final ConnectionController connection = context
         .read<ConnectionController>();
+    final String delayTestUrl = context
+        .read<SettingsController>()
+        .settings
+        .effectiveDelayTestUrl;
     final ClashApiClient? client = connection.client;
     if (client == null || profiles.activeProfileId != profile.id) return;
     final List<ProfileServer> queue = servers
@@ -234,6 +242,7 @@ class _DashboardPageState extends State<DashboardPage> {
           client,
           connection,
           profiles,
+          delayTestUrl,
         ),
     ]);
   }
@@ -245,6 +254,7 @@ class _DashboardPageState extends State<DashboardPage> {
     ClashApiClient client,
     ConnectionController connection,
     ProfilesController profiles,
+    String delayTestUrl,
   ) async {
     for (
       int index = offset;
@@ -255,7 +265,7 @@ class _DashboardPageState extends State<DashboardPage> {
       try {
         final DelayResult result = await client.getProxyDelay(
           tag,
-          url: _delayTestUrl,
+          url: delayTestUrl,
         );
         if (!_validCompletion(connection, client, profiles, profile.id)) return;
         setState(() {

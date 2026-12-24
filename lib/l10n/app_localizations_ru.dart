@@ -693,6 +693,14 @@ class AppLocalizationsRu extends AppLocalizations {
       'Оставьте пустым, если у API нет секрета';
 
   @override
+  String get settingsDelayTestUrlLabel => 'URL проверки серверов';
+
+  @override
+  String settingsDelayTestUrlHelper(String url) {
+    return 'Используется при проверке пинга в списке серверов. Пустое поле — $url.';
+  }
+
+  @override
   String get settingsLogLevelLabel => 'Уровень логирования';
 
   @override

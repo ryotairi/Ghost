@@ -403,6 +403,7 @@ class AppSettings {
   const AppSettings({
     this.clashApiUrl = defaultClashApiUrl,
     this.clashSecret = '',
+    this.delayTestUrl = defaultDelayTestUrl,
     this.logLevel = defaultLogLevel,
     this.enableSystemProxy = false,
     this.connectionMode = defaultConnectionMode,
@@ -421,6 +422,12 @@ class AppSettings {
 
   static const String defaultClashApiUrl = 'http://127.0.0.1:9090';
   static const String defaultLogLevel = 'info';
+
+  /// URL probed through each outbound by the server-list delay tests. A
+  /// tiny 204 response keeps the measurement about latency/connectivity
+  /// rather than payload size.
+  static const String defaultDelayTestUrl =
+      'https://www.gstatic.com/generate_204';
 
   /// Default connection mode id: tun (see [ConnectionMode.defaultMode]).
   /// Every platform with a TUN implementation - Android and Linux - starts
@@ -508,6 +515,18 @@ class AppSettings {
 
   final String clashApiUrl;
   final String clashSecret;
+
+  /// URL the per-server ping checks request through each outbound. Empty
+  /// means "use [defaultDelayTestUrl]" (see [effectiveDelayTestUrl]).
+  final String delayTestUrl;
+
+  /// [delayTestUrl] with empty/whitespace values normalized to
+  /// [defaultDelayTestUrl].
+  String get effectiveDelayTestUrl {
+    final String value = delayTestUrl.trim();
+    return value.isEmpty ? defaultDelayTestUrl : value;
+  }
+
   final String logLevel;
   final bool enableSystemProxy;
 
@@ -596,6 +615,7 @@ class AppSettings {
   AppSettings copyWith({
     String? clashApiUrl,
     String? clashSecret,
+    String? delayTestUrl,
     String? logLevel,
     bool? enableSystemProxy,
     String? connectionMode,
@@ -614,6 +634,7 @@ class AppSettings {
     return AppSettings(
       clashApiUrl: clashApiUrl ?? this.clashApiUrl,
       clashSecret: clashSecret ?? this.clashSecret,
+      delayTestUrl: delayTestUrl ?? this.delayTestUrl,
       logLevel: logLevel ?? this.logLevel,
       enableSystemProxy: enableSystemProxy ?? this.enableSystemProxy,
       connectionMode: connectionMode ?? this.connectionMode,
@@ -635,6 +656,7 @@ class AppSettings {
     return <String, Object?>{
       'clashApiUrl': clashApiUrl,
       'clashSecret': clashSecret,
+      'delayTestUrl': delayTestUrl,
       'logLevel': logLevel,
       'enableSystemProxy': enableSystemProxy,
       'connectionMode': connectionMode,
@@ -662,6 +684,9 @@ class AppSettings {
     return AppSettings(
       clashApiUrl: (json['clashApiUrl'] as String?) ?? defaultClashApiUrl,
       clashSecret: (json['clashSecret'] as String?) ?? '',
+      delayTestUrl: json['delayTestUrl'] is String
+          ? json['delayTestUrl']! as String
+          : defaultDelayTestUrl,
       logLevel: (json['logLevel'] as String?) ?? defaultLogLevel,
       enableSystemProxy: json['enableSystemProxy'] is bool
           ? json['enableSystemProxy']! as bool

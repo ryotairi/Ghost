@@ -366,6 +366,7 @@ class GeneralSettingsPage extends StatefulWidget {
 class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
   late final TextEditingController _apiUrlController;
   late final TextEditingController _secretController;
+  late final TextEditingController _delayUrlController;
   late String _logLevel;
   late bool _enableSystemProxy;
   late final List<_InboundDraft> _inboundDrafts;
@@ -380,8 +381,10 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
     final AppSettings settings = context.read<SettingsController>().settings;
     _apiUrlController = TextEditingController(text: settings.clashApiUrl);
     _secretController = TextEditingController(text: settings.clashSecret);
+    _delayUrlController = TextEditingController(text: settings.delayTestUrl);
     _apiUrlController.addListener(_saveConnectionSettings);
     _secretController.addListener(_saveConnectionSettings);
+    _delayUrlController.addListener(_saveConnectionSettings);
     _logLevel = settings.logLevel;
     _enableSystemProxy = settings.enableSystemProxy;
     _inboundDrafts = <_InboundDraft>[
@@ -400,8 +403,10 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
   void dispose() {
     _apiUrlController.removeListener(_saveConnectionSettings);
     _secretController.removeListener(_saveConnectionSettings);
+    _delayUrlController.removeListener(_saveConnectionSettings);
     _apiUrlController.dispose();
     _secretController.dispose();
+    _delayUrlController.dispose();
     for (final _InboundDraft draft in _inboundDrafts) {
       draft.dispose();
     }
@@ -418,6 +423,7 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
       current.copyWith(
         clashApiUrl: _apiUrlController.text.trim(),
         clashSecret: _secretController.text.trim(),
+        delayTestUrl: _delayUrlController.text.trim(),
         logLevel: _logLevel,
         enableSystemProxy: _enableSystemProxy,
       ),
@@ -1034,6 +1040,20 @@ class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
                 labelText: context.l10n.settingsClashApiSecretLabel,
                 prefixIcon: const Icon(Icons.key),
                 helperText: context.l10n.settingsClashSecretHelper,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey<String>('settings-delay-test-url'),
+              controller: _delayUrlController,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: context.l10n.settingsDelayTestUrlLabel,
+                prefixIcon: const Icon(Icons.network_check),
+                hintText: AppSettings.defaultDelayTestUrl,
+                helperText: context.l10n.settingsDelayTestUrlHelper(
+                  AppSettings.defaultDelayTestUrl,
+                ),
               ),
             ),
             const SizedBox(height: 12),
