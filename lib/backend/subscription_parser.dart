@@ -146,7 +146,8 @@ const Map<String, String> _typeAliases = <String, String>{
 /// - one share link per line: `vless`, `vmess`, `trojan`, `ss` (SIP002 and
 ///   legacy), `hysteria2`/`hy2`, `tuic`, `socks`, `http`/`https`,
 ///   `wireguard`/`wg`/`awg`, AmneziaVPN `vpn`, `masque`, `slipstream`,
-///   `dnstt`, and `ssh`.
+///   `dnstt`, `ssh`, and `ghost` (a base64/raw JSON outbound or whole
+///   sing-box config).
 ///
 /// WireGuard links (`wireguard`/`wg`/`awg`), Amnezia `vpn://` containers and
 /// wireguard JSON objects become ENDPOINT proxies ([ParsedProxy.isEndpoint]):
@@ -1107,10 +1108,96 @@ void _parseShareLink(
       _parseDnstt(line, proxies, warnings);
     case 'ssh':
       _parseSsh(line, proxies, warnings);
+    case 'ghost':
+      _parseGhostLink(line, proxies, warnings);
     case 'ssr':
       warnings.add('ssr share links are not supported; skipped.');
     default:
       warnings.add('Skipped link with unsupported scheme "$scheme".');
+  }
+}
+
+/// `ghost://<payload>` links carry either one outbound object or a whole
+/// sing-box config (`outbounds`/`endpoints`, or a JSON array): the payload is
+/// JSON encoded as base64/base64url (padding optional, percent-encoding
+/// tolerated) or supplied as raw JSON. Any `#fragment` is ignored.
+void _parseGhostLink(
+  String link,
+  List<ParsedProxy> proxies,
+  List<String> warnings,
+) {
+  final int schemeEnd = link.indexOf('://');
+  final String payload = schemeEnd < 0
+      ? ''
+      : link.substring(schemeEnd + 3).trim();
+  if (payload.isEmpty) {
+    warnings.add('Skipped ghost link without a payload.');
+    return;
+  }
+  // Try the payload as-is first (base64 JSON, then raw JSON), then without a
+  // trailing `#fragment`, then percent-decoded: only then can a mangled raw
+  // JSON document lose characters it legitimately contains (e.g. `%20`).
+  final List<String> candidates = <String>[payload];
+  final int fragment = payload.lastIndexOf('#');
+  if (fragment >= 0) {
+    candidates.add(payload.substring(0, fragment));
+  }
+  if (payload.contains('%')) {
+    try {
+      final String percentDecoded = Uri.decodeComponent(payload);
+      if (!candidates.contains(percentDecoded)) {
+        candidates.add(percentDecoded);
+        final int decodedFragment = percentDecoded.lastIndexOf('#');
+        if (decodedFragment >= 0) {
+          candidates.add(percentDecoded.substring(0, decodedFragment));
+        }
+      }
+    } on ArgumentError {
+      // Not percent-encoded after all; keep the raw payload.
+    }
+  }
+  Object? decoded;
+  for (final String candidate in candidates) {
+    decoded = _decodeGhostPayload(candidate);
+    if (decoded != null) {
+      break;
+    }
+  }
+  if (decoded == null) {
+    warnings.add('Skipped unparsable ghost link: "${_snippet(link)}".');
+    return;
+  }
+  final int proxiesBefore = proxies.length;
+  final int warningsBefore = warnings.length;
+  _extractFromJson(decoded, proxies, warnings);
+  if (proxies.length == proxiesBefore && warnings.length == warningsBefore) {
+    warnings.add('ghost link contained no importable proxies.');
+  }
+}
+
+/// Decodes one `ghost://` payload: base64/base64url JSON first, then a raw
+/// JSON document. Returns null when the payload is neither.
+Object? _decodeGhostPayload(String payload) {
+  final Uint8List? bytes = _tryDecodeBase64Bytes(payload);
+  if (bytes != null) {
+    final Object? decoded = _tryJsonDecode(
+      utf8.decode(bytes, allowMalformed: true),
+    );
+    if (decoded != null) {
+      return decoded;
+    }
+  }
+  if (payload.startsWith('{') || payload.startsWith('[')) {
+    return _tryJsonDecode(payload);
+  }
+  return null;
+}
+
+Object? _tryJsonDecode(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
   }
 }
 

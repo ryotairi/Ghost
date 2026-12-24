@@ -852,6 +852,141 @@ void main() {
     });
   });
 
+  group('ghost:// links', () {
+    String ghostLink(Object json, {bool urlSafe = false, bool padded = true}) {
+      final String encoded = (urlSafe ? base64Url : base64).encode(
+        utf8.encode(jsonEncode(json)),
+      );
+      return 'ghost://${padded ? encoded : encoded.replaceAll('=', '')}';
+    }
+
+    test('a base64 outbound object imports directly', () {
+      final String link = ghostLink(<String, Object?>{
+        'type': 'jitsi',
+        'tag': 'Jitsi',
+        'room_url': 'https://meet.example.com/olcrtc-demo',
+        'key': '00',
+        'transport': 'datachannel',
+      });
+
+      final ParseResult result = parseSubscriptionContent(link);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'jitsi');
+      expect(proxy.name, 'Jitsi');
+      expect(
+        proxy.outbound['room_url'],
+        'https://meet.example.com/olcrtc-demo',
+      );
+      expect(proxy.outbound['transport'], 'datachannel');
+    });
+
+    test('a base64url whole config imports outbounds and endpoints', () {
+      final String link = ghostLink(
+        <String, Object?>{
+          'outbounds': <Object?>[
+            <String, Object?>{
+              'type': 'vless',
+              'server': 'a.example.com',
+              'server_port': 443,
+              'uuid': 'u',
+            },
+          ],
+          'endpoints': <Object?>[
+            <String, Object?>{
+              'type': 'wireguard',
+              'tag': 'wg',
+              'address': <String>['10.0.0.1/32'],
+            },
+          ],
+        },
+        urlSafe: true,
+        padded: false,
+      );
+
+      final ParseResult result = parseSubscriptionContent(link);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(2));
+      expect(result.proxies[0].type, 'vless');
+      expect(result.proxies[0].name, 'vless-1');
+      expect(result.proxies[1].type, 'wireguard');
+      expect(result.proxies[1].name, 'wg');
+      expect(result.proxies[1].isEndpoint, isTrue);
+    });
+
+    test('a raw JSON payload is accepted and a fragment is ignored', () {
+      final ParseResult raw = parseSubscriptionContent(
+        'ghost://{"type":"shadowsocks","tag":"ss1","server":"s.example.com",'
+        '"server_port":8388,"method":"aes-128-gcm","password":"pw"}',
+      );
+      expect(raw.warnings, isEmpty);
+      expect(raw.proxies.single.type, 'shadowsocks');
+      expect(raw.proxies.single.name, 'ss1');
+
+      final String encoded = base64Encode(
+        utf8.encode(
+          jsonEncode(<String, Object?>{
+            'type': 'jitsi',
+            'tag': 'FromLink',
+            'room_url': 'https://meet.example.com/room',
+          }),
+        ),
+      );
+      final ParseResult withFragment = parseSubscriptionContent(
+        'ghost://$encoded#ignored',
+      );
+      expect(withFragment.warnings, isEmpty);
+      expect(withFragment.proxies.single.name, 'FromLink');
+    });
+
+    test('a percent-encoded base64 payload is decoded', () {
+      final String encoded = base64Encode(
+        utf8.encode(
+          jsonEncode(<String, Object?>{
+            'type': 'slipstream',
+            'tag': 'slip',
+            'domain': 't.example.com',
+          }),
+        ),
+      );
+      final ParseResult result = parseSubscriptionContent(
+        'ghost://${Uri.encodeComponent(encoded)}',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies.single.type, 'slipstream');
+      expect(result.proxies.single.name, 'slip');
+    });
+
+    test('ghost links mix with other share links in one subscription', () {
+      final String ghost = ghostLink(<String, Object?>{
+        'type': 'jitsi',
+        'tag': 'Jitsi',
+        'room_url': 'https://meet.example.com/room',
+      });
+      final ParseResult result = parseSubscriptionContent(
+        'vless://u@a.example.com:443?security=tls#NodeA\n$ghost',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(2));
+      expect(result.proxies[0].name, 'NodeA');
+      expect(result.proxies[1].type, 'jitsi');
+    });
+
+    test('a malformed payload is skipped with a warning', () {
+      final ParseResult result = parseSubscriptionContent(
+        'ghost://not_valid_base64!!',
+      );
+
+      expect(result.proxies, isEmpty);
+      expect(result.warnings.any((String w) => w.contains('ghost')), isTrue);
+    });
+  });
+
   group('whole-text JSON', () {
     test('sing-box outbounds JSON is imported with tag fallback', () {
       const String text =
