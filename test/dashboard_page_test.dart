@@ -34,6 +34,7 @@ import 'package:ghost_proxy/backend/app_settings.dart';
 import 'package:ghost_proxy/backend/clash_api_client.dart';
 import 'package:ghost_proxy/backend/connection_probe.dart';
 import 'package:ghost_proxy/backend/profile_store.dart';
+import 'package:ghost_proxy/backend/server_selection.dart';
 import 'package:ghost_proxy/controllers/connection_controller.dart';
 import 'package:ghost_proxy/controllers/logs_controller.dart';
 import 'package:ghost_proxy/controllers/profiles_controller.dart';
@@ -129,6 +130,44 @@ class _FakeConnectionController extends ConnectionController {
 
   @override
   ClashApiClient? get client => fakeClient;
+}
+
+/// Disconnected controller whose offline probe is scripted: it records the
+/// request and streams deterministic results without starting any engine.
+class _FakeProbeConnectionController extends ConnectionController {
+  _FakeProbeConnectionController({
+    required super.profiles,
+    required super.settings,
+    required super.logs,
+  }) : super();
+
+  String? probedProfileId;
+  String? probedUrl;
+  final List<String> probedTags = <String>[];
+  bool _probing = false;
+
+  @override
+  bool get isProbing => _probing;
+
+  @override
+  Future<void> probeSubscriptionServers(
+    Profile profile,
+    List<ProfileServer> servers, {
+    required String delayTestUrl,
+    required void Function(String tag, DelayResult result) onResult,
+  }) async {
+    probedProfileId = profile.id;
+    probedUrl = delayTestUrl;
+    _probing = true;
+    try {
+      for (int i = 0; i < servers.length; i++) {
+        probedTags.add(servers[i].tag);
+        onResult(servers[i].tag, DelayResult(success: true, delayMs: 70 + i));
+      }
+    } finally {
+      _probing = false;
+    }
+  }
 }
 
 void main() {
@@ -615,6 +654,42 @@ void main() {
     expect(find.byIcon(Icons.network_check), findsNothing);
     expect(find.byType(DelayBadge), findsNothing);
   });
+
+  testWidgets(
+    'disconnected: the subscription test-all button probes offline and renders results',
+    (WidgetTester tester) async {
+      await seedBoth();
+      final _FakeProbeConnectionController fake =
+          _FakeProbeConnectionController(
+            profiles: profiles,
+            settings: settings,
+            logs: logs,
+          );
+      connection = fake;
+      await pumpDashboard(tester);
+      await selectGroup(tester, 'sub-1');
+
+      // No per-row test buttons while disconnected, but the subscription
+      // header offers the offline test action.
+      expect(find.byIcon(Icons.network_check), findsNothing);
+      final Finder testAll = find.byKey(
+        const ValueKey<String>('subscription-delay-all-sub-1'),
+      );
+      expect(testAll, findsOneWidget);
+
+      await tester.tap(testAll);
+      await tester.pumpAndSettle();
+
+      expect(fake.probedProfileId, 'sub-1');
+      expect(fake.probedUrl, AppSettings.defaultDelayTestUrl);
+      expect(fake.probedTags, <String>['subs-alpha', 'subs-beta']);
+      // Streamed results replace the spinners even though no per-row button
+      // exists in the offline mode.
+      expect(find.text('70 ms'), findsOneWidget);
+      expect(find.text('71 ms'), findsOneWidget);
+      expect(find.byIcon(Icons.network_check), findsNothing);
+    },
+  );
 
   testWidgets(
     'connected: tapping a keyed ping button probes the tag with generate_204, spins, then renders the delay',

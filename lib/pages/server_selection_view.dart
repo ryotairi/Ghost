@@ -263,10 +263,11 @@ String _effectiveTag(Profile profile, List<ProfileServer> servers) {
 /// when [onServerDelayTest] is non-null, the rows of the ACTIVE profile
 /// (and only those) get a [DelayBadge] plus a network_check button driving
 /// the running engine's Clash API, with results and in-flight markers passed
-/// back through [delayResults]/[testingDelays]. The default standalone
-/// (GroupsPage offline picker) and disconnected usage supplies none of them:
-/// measuring delays needs the live engine, so such rows show no delay UI
-/// and behave exactly as before.
+/// back through [delayResults]/[testingDelays]. When the tunnel is
+/// disconnected, [onOfflineSubscriptionTest] supplies the per-subscription
+/// action that runs a temporary probe engine; its results still render as
+/// badges in the rows (without per-row buttons). The default standalone
+/// (GroupsPage offline picker) usage supplies neither and shows no delay UI.
 class ServerSelectionView extends StatelessWidget {
   const ServerSelectionView({
     super.key,
@@ -275,6 +276,7 @@ class ServerSelectionView extends StatelessWidget {
     this.testingDelays = const <String>{},
     this.onServerDelayTest,
     this.onSubscriptionDelayTest,
+    this.onOfflineSubscriptionTest,
     this.onSubscriptionUpdate,
   });
 
@@ -298,6 +300,12 @@ class ServerSelectionView extends StatelessWidget {
   final ServerDelayTestCallback? onServerDelayTest;
   final SubscriptionDelayTestCallback? onSubscriptionDelayTest;
 
+  /// Optional per-subscription offline test handler. Non-null while the
+  /// tunnel is disconnected: adds the same test-all action to subscription
+  /// headers and lets their rows render streamed results without per-row
+  /// buttons.
+  final SubscriptionDelayTestCallback? onOfflineSubscriptionTest;
+
   /// Optional per-subscription update handler (see
   /// [SubscriptionUpdateCallback]); non-null adds an Icons.sync action on
   /// every subscription group header (active or not); null (the default
@@ -314,6 +322,7 @@ class ServerSelectionView extends StatelessWidget {
           testingDelays: testingDelays,
           onServerDelayTest: onServerDelayTest,
           onSubscriptionDelayTest: onSubscriptionDelayTest,
+          onOfflineSubscriptionTest: onOfflineSubscriptionTest,
           onSubscriptionUpdate: onSubscriptionUpdate,
         ),
       ],
@@ -392,6 +401,7 @@ class ServerSelectionSliver extends StatefulWidget {
     this.testingDelays = const <String>{},
     this.onServerDelayTest,
     this.onSubscriptionDelayTest,
+    this.onOfflineSubscriptionTest,
     this.onSubscriptionUpdate,
   });
 
@@ -412,6 +422,7 @@ class ServerSelectionSliver extends StatefulWidget {
   final Set<String> testingDelays;
   final ServerDelayTestCallback? onServerDelayTest;
   final SubscriptionDelayTestCallback? onSubscriptionDelayTest;
+  final SubscriptionDelayTestCallback? onOfflineSubscriptionTest;
   final SubscriptionUpdateCallback? onSubscriptionUpdate;
 
   @override
@@ -433,6 +444,25 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
         _expanded.remove(key);
       }
     });
+  }
+
+  /// Chooses the header's test-all action: connected + active uses the live
+  /// Clash API ([onSubscriptionDelayTest]); otherwise the offline probe
+  /// ([onOfflineSubscriptionTest]) applies to any subscription.
+  VoidCallback? _testAllCallback({
+    required Profile profile,
+    required List<ProfileServer> servers,
+    required bool active,
+  }) {
+    if (active && widget.onSubscriptionDelayTest != null) {
+      return () => unawaited(widget.onSubscriptionDelayTest!(profile, servers));
+    }
+    final SubscriptionDelayTestCallback? offline =
+        widget.onOfflineSubscriptionTest;
+    if (offline != null) {
+      return () => unawaited(offline(profile, servers));
+    }
+    return null;
   }
 
   void _setSortMode(String profileId, ServerSortMode mode) {
@@ -514,18 +544,14 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
           testAllKey: ValueKey<String>(
             'subscription-delay-all-${entry.profile.id}',
           ),
-          onTestAll: active && widget.onSubscriptionDelayTest != null
-              ? () => widget.onSubscriptionDelayTest!(
-                  entry.profile,
-                  entry.servers,
-                )
-              : null,
-          testingAll:
-              active &&
-              entry.servers.any(
-                (ProfileServer server) =>
-                    widget.testingDelays.contains(server.tag),
-              ),
+          onTestAll: _testAllCallback(
+            profile: entry.profile,
+            servers: entry.servers,
+            active: active,
+          ),
+          testingAll: entry.servers.any(
+            (ProfileServer server) => widget.testingDelays.contains(server.tag),
+          ),
           onTap: () => _toggle(expansionKey),
         ),
       );
@@ -766,17 +792,16 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
       testAllKey: group.isSubscription
           ? ValueKey<String>('subscription-delay-all-${group.id}')
           : null,
-      onTestAll:
-          active &&
-              group.isSubscription &&
-              widget.onSubscriptionDelayTest != null
-          ? () => widget.onSubscriptionDelayTest!(group.profile, group.servers)
+      onTestAll: group.isSubscription
+          ? _testAllCallback(
+              profile: group.profile,
+              servers: group.servers,
+              active: active,
+            )
           : null,
-      testingAll:
-          active &&
-          group.servers.any(
-            (ProfileServer server) => widget.testingDelays.contains(server.tag),
-          ),
+      testingAll: group.servers.any(
+        (ProfileServer server) => widget.testingDelays.contains(server.tag),
+      ),
     );
 
     return SliverMainAxisGroup(
@@ -1185,6 +1210,10 @@ class _ServerTile extends StatelessWidget {
     // decoded description. Selection, delay callbacks and every key below
     // keep working on the RAW tag.
     final String? description = serverDescriptionOf(server.tag);
+    final bool showDelay =
+        delayTest != null ||
+        delayResults.containsKey(server.tag) ||
+        testingDelays.contains(server.tag);
     // The selected background still covers the whole server element; the
     // 16dp content inset matches the subscription headers and Dashboard's
     // other cards. The parent card owns margin, radius and clipping.
@@ -1233,24 +1262,30 @@ class _ServerTile extends StatelessWidget {
               ),
             ),
           ),
-          if (delayTest != null) ...<Widget>[
+          if (showDelay) ...<Widget>[
             const SizedBox(width: 8),
             DelayBadge(
               result: delayResults[server.tag],
               testing: testingDelays.contains(server.tag),
             ),
-            IconButton(
-              key: ValueKey<String>('server-delay-${profile.id}-${server.tag}'),
-              tooltip: context.l10n.groupsTestDelayTooltip,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              icon: const Icon(Icons.network_check, size: 18),
-              color: colorScheme.onSurfaceVariant,
-              // Disabled while this row's own test is in flight.
-              onPressed: testingDelays.contains(server.tag)
-                  ? null
-                  : () => unawaited(delayTest(profile, server)),
-            ),
+            if (delayTest != null)
+              IconButton(
+                key: ValueKey<String>(
+                  'server-delay-${profile.id}-${server.tag}',
+                ),
+                tooltip: context.l10n.groupsTestDelayTooltip,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                icon: const Icon(Icons.network_check, size: 18),
+                color: colorScheme.onSurfaceVariant,
+                // Disabled while this row's own test is in flight.
+                onPressed: testingDelays.contains(server.tag)
+                    ? null
+                    : () => unawaited(delayTest(profile, server)),
+              ),
           ],
         ],
       ),

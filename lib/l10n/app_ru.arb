@@ -98,6 +98,7 @@
   "groupsEmpty": "В активной конфигурации нет прокси-групп.",
   "groupsLoadFailed": "Не удалось загрузить прокси: {error}",
   "groupsSelectionFailed": "Не удалось выбрать: {error}",
+  "groupsOfflineTestFailed": "Не удалось проверить серверы: {error}",
   "groupsSubtitle": "{type} - {selection} - узлов: {count}",
   "groupsTimeout": "таймаут",
   "groupsTestGroupTooltip": "Проверить задержки группы",

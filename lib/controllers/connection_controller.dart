@@ -16,6 +16,7 @@ import '../backend/linux_elevation.dart';
 import '../backend/platform_capabilities.dart';
 import '../backend/profile_config_trust.dart';
 import '../backend/profile_store.dart';
+import '../backend/server_probe_runner.dart';
 import '../backend/server_selection.dart';
 import '../backend/singbox_process.dart';
 import '../backend/vpn_service_bridge.dart';
@@ -79,6 +80,10 @@ class ConnectionController extends ChangeNotifier {
     // tunnel is connecting/connected must restart it so the engine picks
     // up the new config (see [_onProfilesChanged]).
     _profiles.addListener(_onProfilesChanged);
+    _probeRunner = ServerProbeRunner(
+      engineFactory: _createProbeEngine,
+      readinessTimeout: apiReadinessTimeout,
+    );
     // Reconciliation covers the opposite desync: the Android foreground
     // service keeps running across an engine restart, so this fresh
     // controller may start from 'disconnected' over a native tunnel that is
@@ -157,6 +162,7 @@ class ConnectionController extends ChangeNotifier {
   StreamSubscription<ClashTraffic>? _trafficSub;
   SingboxProcess? _process;
   ClashApiClient? _client;
+  late final ServerProbeRunner _probeRunner;
   StreamSubscription<String>? _vpnLogSub;
 
   /// Native tunnel status subscription (Android): the tunnel-death signal.
@@ -223,6 +229,33 @@ class ConnectionController extends ChangeNotifier {
   /// Pages (groups, connections) use this for their own API calls.
   ClashApiClient? get client => _client;
 
+  /// True while an OFFLINE subscription server test owns a temporary probe
+  /// engine. The connection status stays `disconnected` throughout.
+  bool get isProbing => _probeRunner.isProbing;
+
+  /// Creates the platform engine for one offline probe. Desktop uses a
+  /// private sing-box subprocess (no tun, no elevation); Android hosts the
+  /// probe config through the existing bridge in proxy mode (no VPN consent).
+  ServerProbeEngine _createProbeEngine() {
+    if (useVpnChannel()) {
+      return AndroidServerProbeEngine(bridge: vpnBridge);
+    }
+    final String? binaryPath = singboxBinaryResolver();
+    if (binaryPath == null) {
+      throw StateError(
+        'sing-box binary not found. Run tool/build_singbox_desktop.sh and '
+        'place the binary under assets/singbox/, or next to the app '
+        'executable.',
+      );
+    }
+    return DesktopServerProbeEngine(
+      binaryPath: binaryPath,
+      onLog: (String line) {
+        _logs.append(type: kGhostProcessLogType, payload: line);
+      },
+    );
+  }
+
   Profile? get activeProfile => _profiles.activeProfile;
 
   AppSettings get settings => _settings.settings;
@@ -240,10 +273,56 @@ class ConnectionController extends ChangeNotifier {
 
   // Connection lifecycle -------------------------------------------------
 
+  /// Measures a subscription's servers through a temporary, isolated
+  /// sing-box engine while the app itself is disconnected.
+  ///
+  /// The engine runs in proxy mode with no inbounds (see
+  /// [ServerProbeRunner]); results stream through [onResult] exactly like
+  /// the connected path. The caller is responsible for its own in-flight
+  /// markers and for clearing them in a `finally`. Throws when the tunnel
+  /// is not disconnected or another probe is already running.
+  Future<void> probeSubscriptionServers(
+    Profile profile,
+    List<ProfileServer> servers, {
+    required String delayTestUrl,
+    required void Function(String tag, DelayResult result) onResult,
+  }) async {
+    if (_disposed) {
+      return;
+    }
+    if (_status != ConnectionStatus.disconnected) {
+      throw StateError('Disconnect the tunnel before testing servers.');
+    }
+    final Future<void> run = _probeRunner.run(
+      profile: profile,
+      servers: servers,
+      delayTestUrl: delayTestUrl,
+      onResult: onResult,
+    );
+    _notifySafely();
+    try {
+      await run;
+    } finally {
+      _notifySafely();
+    }
+  }
+
+  /// Cancels an offline server probe and waits for its engine to stop.
+  Future<void> cancelServerProbe() async {
+    await _probeRunner.cancel();
+    _notifySafely();
+  }
+
   /// Brings the tunnel up: writes the active profile config to disk, spawns
   /// sing-box, polls `GET /version` until the Clash API is ready, and starts
   /// the traffic/uptime timers. A no-op unless disconnected.
   Future<void> start() async {
+    // A probe engine and the real tunnel cannot share the platform service
+    // or the app's engine resources: let the probe finish its cleanup before
+    // the connect path starts.
+    if (_probeRunner.isProbing) {
+      await _probeRunner.cancel();
+    }
     if (_status != ConnectionStatus.disconnected) {
       return;
     }
@@ -1343,6 +1422,9 @@ class ConnectionController extends ChangeNotifier {
     // The profiles listener installed in the constructor goes away with
     // the controller as well.
     _profiles.removeListener(_onProfilesChanged);
+    // Never orphan a probe engine when the UI goes away. The runner stops the
+    // temporary process/service and deletes its config in the background.
+    unawaited(_probeRunner.cancel());
     _logs.detachClient();
     _client?.close();
     // A desktop sing-box is a CHILD of this app: never orphan it when the

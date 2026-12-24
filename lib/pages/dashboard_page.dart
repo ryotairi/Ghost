@@ -247,6 +247,58 @@ class _DashboardPageState extends State<DashboardPage> {
     ]);
   }
 
+  /// Tests a subscription while DISCONNECTED through a temporary probe
+  /// engine. The controller owns the engine lifecycle; this page only
+  /// streams tags through [_testing]/[_delays] and clears its own spinners
+  /// when the session ends (completed, failed or canceled by a connect).
+  Future<void> _testSubscriptionOffline(
+    Profile profile,
+    List<ProfileServer> servers,
+  ) async {
+    final ConnectionController connection = context
+        .read<ConnectionController>();
+    final String delayTestUrl = context
+        .read<SettingsController>()
+        .settings
+        .effectiveDelayTestUrl;
+    final Set<String> tags = <String>{
+      for (final ProfileServer server in servers) server.tag,
+    };
+    if (tags.isEmpty || connection.isProbing) {
+      return;
+    }
+    setState(() {
+      for (final String tag in tags) {
+        _delays.remove(tag);
+      }
+      _testing.addAll(tags);
+    });
+    try {
+      await connection.probeSubscriptionServers(
+        profile,
+        servers,
+        delayTestUrl: delayTestUrl,
+        onResult: (String tag, DelayResult result) {
+          if (!mounted) {
+            return;
+          }
+          setState(() => _delays[tag] = result);
+        },
+      );
+    } on Exception catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.groupsOfflineTestFailed('$error'))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _testing.removeAll(tags));
+      }
+    }
+  }
+
   Future<void> _measureSubscriptionQueue(
     List<ProfileServer> queue,
     int offset,
@@ -480,6 +532,14 @@ class _DashboardPageState extends State<DashboardPage> {
                     onSubscriptionDelayTest: controller.client == null
                         ? null
                         : _testSubscriptionDelays,
+                    // With no tunnel there is no Clash API; the controller
+                    // runs a temporary probe engine instead. Disabled while
+                    // that session is already active.
+                    onOfflineSubscriptionTest:
+                        controller.status == ConnectionStatus.disconnected &&
+                            !controller.isProbing
+                        ? _testSubscriptionOffline
+                        : null,
                     // The per-subscription sync button opens the shared
                     // direct/whitelist update choice flow.
                     onSubscriptionUpdate: _updateSubscriptionProfile,

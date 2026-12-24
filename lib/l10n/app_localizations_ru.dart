@@ -353,6 +353,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String groupsOfflineTestFailed(String error) {
+    return 'Не удалось проверить серверы: $error';
+  }
+
+  @override
   String groupsSubtitle(String type, String selection, int count) {
     return '$type - $selection - узлов: $count';
   }

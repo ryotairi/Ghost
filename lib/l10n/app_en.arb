@@ -432,6 +432,13 @@
       "error": { "type": "String" }
     }
   },
+  "groupsOfflineTestFailed": "Could not test servers: {error}",
+  "@groupsOfflineTestFailed": {
+    "description": "Snackbar when the disconnected server probe engine cannot run.",
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
   "groupsSubtitle": "{type} - {selection} - {count} nodes",
   "@groupsSubtitle": {
     "description": "Group tile subtitle: type, current selection, member count.",

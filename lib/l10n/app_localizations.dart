@@ -680,6 +680,12 @@ abstract class AppLocalizations {
   /// **'Selection failed: {error}'**
   String groupsSelectionFailed(String error);
 
+  /// Snackbar when the disconnected server probe engine cannot run.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not test servers: {error}'**
+  String groupsOfflineTestFailed(String error);
+
   /// Group tile subtitle: type, current selection, member count.
   ///
   /// In en, this message translates to:

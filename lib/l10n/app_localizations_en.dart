@@ -353,6 +353,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String groupsOfflineTestFailed(String error) {
+    return 'Could not test servers: $error';
+  }
+
+  @override
   String groupsSubtitle(String type, String selection, int count) {
     return '$type - $selection - $count nodes';
   }

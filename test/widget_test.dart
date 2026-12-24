@@ -279,4 +279,39 @@ void main() {
     );
     expect(tester.getRect(finalSetting).bottom, lessThanOrEqualTo(panel.top));
   });
+
+  testWidgets('compact Logs keeps the menu button and opens on edge swipe', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      telegramPromptStorageKey: true,
+    });
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: buildProviders(preferences),
+        child: GhostApp(updateChecker: buildNoUpdateChecker()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 3));
+
+    final Finder menuButton = find.byKey(
+      const ValueKey<String>('open-navigation-drawer'),
+    );
+    await tester.tap(menuButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Logs'));
+    await tester.pumpAndSettle();
+
+    // The Logs destination keeps the explicit leading button in compact mode.
+    expect(menuButton, findsOneWidget);
+
+    // A left-edge swipe opens the modal drawer from the Logs page too.
+    await tester.dragFrom(const Offset(0, 400), const Offset(320, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDrawer), findsOneWidget);
+  });
 }

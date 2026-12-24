@@ -582,6 +582,7 @@ class _GhostShellState extends State<GhostShell> {
   @override
   void dispose() {
     _disposed = true;
+    ShellDrawerHost.clear();
     _promptConnection?.linuxPasswordPrompt = null;
     _promptConnection = null;
     _updateSettings?.removeListener(_onUpdateControllersChanged);
@@ -600,6 +601,10 @@ class _GhostShellState extends State<GhostShell> {
         // Window width, not the host OS, decides whether the drawer is
         // permanent (same responsive behavior as ExteraNext).
         final bool permanent = constraints.maxWidth >= _drawerBreakpoint;
+        ShellDrawerHost.update(
+          showMenuButton: !permanent,
+          openDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+        );
         return ShellNavigationScope(
           showMenuButton: !permanent,
           openDrawer: () => _scaffoldKey.currentState?.openDrawer(),
@@ -608,6 +613,7 @@ class _GhostShellState extends State<GhostShell> {
             drawer: permanent
                 ? null
                 : _buildDrawer(destinations, permanent: false),
+            drawerEnableOpenDragGesture: !permanent,
             body: Row(
               children: <Widget>[
                 if (permanent)
