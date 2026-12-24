@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 /// column. This is Ghost's small equivalent of Extera Next's `MaxWidthBody`:
 /// unlike that widget it adds no extra card, border or nested scroll view.
 ///
-/// Mobile platforms return [child] unchanged, including on wide tablets.
-/// On desktop the child still fills narrow windows; only the space above
-/// [maxWidth] becomes symmetric empty space around it.
+/// The child fills compact and medium-width windows. On any large screen,
+/// including tablets, only the space above [maxWidth] becomes symmetric empty
+/// space around the content, following Material 3's readable-column guidance.
 class DesktopContent extends StatelessWidget {
   const DesktopContent({
     super.key,
@@ -22,26 +22,21 @@ class DesktopContent extends StatelessWidget {
   final Widget child;
   final double maxWidth;
 
-  static bool _isDesktop(TargetPlatform platform) {
-    return switch (platform) {
-      TargetPlatform.linux ||
-      TargetPlatform.windows ||
-      TargetPlatform.macOS => true,
-      _ => false,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!_isDesktop(Theme.of(context).platform)) {
-      return child;
-    }
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: child,
-      ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (constraints.maxWidth <= maxWidth) {
+          return child;
+        }
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

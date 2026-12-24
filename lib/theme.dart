@@ -166,6 +166,7 @@ ThemeData buildGhostTheme(
       : GhostStatusColors.light;
 
   return ThemeData(
+    useMaterial3: true,
     colorScheme: colorScheme,
     brightness: brightness,
     scaffoldBackgroundColor: isDark
@@ -190,34 +191,42 @@ ThemeData buildGhostTheme(
         letterSpacing: 0.1,
       ),
     ),
-    navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: colorScheme.surface,
+    navigationDrawerTheme: NavigationDrawerThemeData(
+      backgroundColor: colorScheme.surfaceContainerLow,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
       indicatorColor: colorScheme.secondaryContainer,
-      selectedIconTheme: IconThemeData(color: colorScheme.onSecondaryContainer),
-      unselectedIconTheme: IconThemeData(color: colorScheme.onSurfaceVariant),
-      selectedLabelTextStyle: TextStyle(
-        color: colorScheme.onSurface,
-        fontWeight: FontWeight.w600,
-      ),
-      unselectedLabelTextStyle: TextStyle(color: colorScheme.onSurfaceVariant),
-    ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colorScheme.surface,
-      indicatorColor: colorScheme.secondaryContainer,
+      indicatorShape: const StadiumBorder(),
+      tileHeight: 56,
+      labelTextStyle: WidgetStateProperty.resolveWith<TextStyle?>((
+        Set<WidgetState> states,
+      ) {
+        return TextStyle(
+          color: states.contains(WidgetState.selected)
+              ? colorScheme.onSecondaryContainer
+              : colorScheme.onSurfaceVariant,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w600
+              : FontWeight.w500,
+        );
+      }),
       iconTheme: WidgetStateProperty.resolveWith<IconThemeData?>((
         Set<WidgetState> states,
       ) {
-        if (states.contains(WidgetState.selected)) {
-          return IconThemeData(color: colorScheme.onSecondaryContainer);
-        }
-        return IconThemeData(color: colorScheme.onSurfaceVariant);
+        return IconThemeData(
+          color: states.contains(WidgetState.selected)
+              ? colorScheme.onSecondaryContainer
+              : colorScheme.onSurfaceVariant,
+        );
       }),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      // M3 filled text field: surfaceContainerHighest, so fields stay visible
-      // against the surfaceContainerLow cards they sit in (and on AMOLED).
-      fillColor: colorScheme.surfaceContainerHighest,
+      // Fields stay one tonal step above the darker settings containers.
+      // Light mode keeps the standard highest-container filled-field tone.
+      fillColor: isDark
+          ? colorScheme.surfaceContainerHigh
+          : colorScheme.surfaceContainerHighest,
       border: OutlineInputBorder(
         borderRadius: GhostShape.mediumRadius,
         borderSide: BorderSide.none,
@@ -235,12 +244,16 @@ ThemeData buildGhostTheme(
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        // Do not let desktop's adaptive compact density shorten buttons
+        // relative to Android; both platforms keep the same MD3 height.
+        visualDensity: VisualDensity.standard,
         shape: const StadiumBorder(),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        visualDensity: VisualDensity.standard,
         shape: const StadiumBorder(),
       ),
     ),
@@ -310,6 +323,7 @@ ThemeData buildGhostTheme(
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        visualDensity: VisualDensity.standard,
         shape: const StadiumBorder(),
       ),
     ),

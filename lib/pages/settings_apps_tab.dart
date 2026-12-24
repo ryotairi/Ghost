@@ -11,6 +11,7 @@ import '../backend/vpn_service_bridge.dart';
 import '../controllers/settings_controller.dart';
 import '../theme.dart';
 import 'settings_section.dart';
+import 'shell_navigation.dart';
 
 /// The Apps tab of the settings page: Android split tunneling - the mode
 /// plus the package list the mode applies to.
@@ -55,7 +56,12 @@ class _SettingsAppsTabState extends State<SettingsAppsTab> {
     final List<String> packages = settings.splitTunnelPackages;
     final String mode = settings.splitTunnelMode;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        shellFloatingPanelClearance,
+      ),
       children: <Widget>[
         SettingsSection(
           title: context.l10n.settingsAppsSectionTitle,

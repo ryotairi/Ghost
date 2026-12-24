@@ -84,7 +84,7 @@ void main() {
     expect(dark.success, isNot(light.success));
   });
 
-  test('buttons are fully rounded and inputs use the M3 filled tone', () {
+  test('buttons are rounded and dark inputs sit above darker containers', () {
     final ThemeData theme = buildGhostTheme(Brightness.dark);
     for (final ButtonStyle? style in <ButtonStyle?>[
       theme.filledButtonTheme.style,
@@ -93,10 +93,15 @@ void main() {
     ]) {
       final OutlinedBorder? shape = style?.shape?.resolve(<WidgetState>{});
       expect(shape, isA<StadiumBorder>());
+      expect(
+        style?.visualDensity,
+        VisualDensity.standard,
+        reason: 'desktop buttons must keep Android-like button height',
+      );
     }
     expect(
       theme.inputDecorationTheme.fillColor,
-      theme.colorScheme.surfaceContainerHighest,
+      theme.colorScheme.surfaceContainerHigh,
     );
     expect(
       theme.progressIndicatorTheme.linearTrackColor,

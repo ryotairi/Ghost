@@ -129,6 +129,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // Subscription details are visible at the top of the Dashboard, above
+    // Profiles, independently of the connection panel's Statistics toggle.
   }
 
   testWidgets(
@@ -145,6 +147,12 @@ void main() {
           );
       // 20 GB of a 100 GB quota.
       expect(indicator.value, 0.2);
+
+      expect(
+        tester.getRect(find.text('Example VPN')).top,
+        lessThan(tester.getRect(find.text('Statistics')).top),
+        reason: 'subscription details must stay above statistics and servers',
+      );
 
       // Header: the profile's name plus the right-aligned tag.
       expect(find.text('NetSub'), findsWidgets);
@@ -165,9 +173,13 @@ void main() {
       // Both shortcuts render and hand the EXACT URLs to the opener.
       expect(find.text('Web portal'), findsOneWidget);
       expect(find.text('Support'), findsOneWidget);
+      await tester.ensureVisible(find.text('Web portal'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Web portal'));
       await tester.pumpAndSettle();
       expect(opener.opened, <String>['https://portal.example.com/user']);
+      await tester.ensureVisible(find.text('Support'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Support'));
       await tester.pumpAndSettle();
       expect(opener.opened, <String>[

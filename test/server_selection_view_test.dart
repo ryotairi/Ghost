@@ -106,6 +106,17 @@ final String _describedConfig =
     '{"type":"trojan","tag":"subs-beta","server":"b.example","port":8443}],'
     '"route":{"final":"proxy"}}';
 
+/// True when the server row titled [label] is the selected one. The compact
+/// picker no longer renders a leading check glyph, so selection is read from
+/// the row itself.
+bool _serverSelected(WidgetTester tester, String label) {
+  final Finder tile = find.ancestor(
+    of: find.text(label),
+    matching: find.byType(ListTile),
+  );
+  return tester.widget<ListTile>(tile).selected;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -333,11 +344,10 @@ void main() {
       // The subscription profile is untouched.
       expect(reloaded.getProfile('sub-1')!.selectedServer, '');
 
-      // The picked row now shows the check marker (plain-1 is active and
-      // plain-second is its effective pick); plain-solo stays outlined and
-      // the still-collapsed subscription tile builds no rows.
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+      // The picked row is selected (tonal fill); plain-solo is not, and the
+      // still-collapsed subscription tile builds no rows.
+      expect(_serverSelected(tester, 'plain-second'), isTrue);
+      expect(_serverSelected(tester, 'plain-solo'), isFalse);
 
       // The Ungrouped subtitle switched to the picked server's tag.
       expect(find.text('plain-second - 2 servers'), findsOneWidget);
@@ -371,10 +381,10 @@ void main() {
       expect(reloaded.loadActiveProfileId(), 'sub-1');
 
       // The choice switched the active profile: the picked subscription row
-      // is the only checked one, its expanded sibling stays outlined, and
-      // the still-collapsed Ungrouped tile builds no ordinary rows.
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+      // is selected, its expanded sibling is not, and the still-collapsed
+      // Ungrouped tile builds no ordinary rows.
+      expect(_serverSelected(tester, 'subs-beta'), isTrue);
+      expect(_serverSelected(tester, 'subs-alpha'), isFalse);
     },
   );
 
@@ -394,11 +404,11 @@ void main() {
       // The stored selection (not the first tag) is the tile subtitle.
       expect(find.text('subs-beta - 2 servers'), findsOneWidget);
 
-      // Expanding reveals the checked stored pick.
+      // Expanding reveals the stored pick as the selected row.
       await tester.tap(find.text('NetSub'));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+      expect(_serverSelected(tester, 'subs-beta'), isTrue);
+      expect(_serverSelected(tester, 'subs-alpha'), isFalse);
     },
   );
 
@@ -420,7 +430,7 @@ void main() {
     );
   });
 
-  testWidgets('the active subscription group card is highlighted', (
+  testWidgets('the active subscription group is highlighted without outline', (
     WidgetTester tester,
   ) async {
     // Two subscriptions; the first one is active, purely visually it must
@@ -458,16 +468,15 @@ void main() {
       find.byKey(const ValueKey<String>('server-selection-subscription-sub-2')),
     );
 
-    // The ACTIVE subscription's card: primary-tinted surface and a primary
-    // border.
+    // The ACTIVE subscription uses only a primary-tinted surface, with no
+    // extra outline around the card.
     expect(
       activeCard.color,
       colorScheme.primaryContainer.withValues(alpha: 0.35),
     );
     final RoundedRectangleBorder activeShape =
         activeCard.shape! as RoundedRectangleBorder;
-    expect(activeShape.side, isNot(BorderSide.none));
-    expect(activeShape.side.color, colorScheme.primary.withValues(alpha: 0.6));
+    expect(activeShape.side, BorderSide.none);
 
     // The inactive sibling keeps the plain low surface and no border.
     expect(inactiveCard.color, colorScheme.surfaceContainerLow);
@@ -498,11 +507,7 @@ void main() {
       );
       final RoundedRectangleBorder highlighted =
           ungrouped.shape! as RoundedRectangleBorder;
-      expect(highlighted.side, isNot(BorderSide.none));
-      expect(
-        highlighted.side.color,
-        colorScheme.primary.withValues(alpha: 0.6),
-      );
+      expect(highlighted.side, BorderSide.none);
 
       // Switching the ACTIVE profile back to the subscription reverts the
       // Ungrouped card to its plain look.
@@ -590,40 +595,30 @@ void main() {
       expect(find.text('trojan'), findsOneWidget);
       expect(find.textContaining('?serverDescription='), findsNothing);
 
-      // Row structure of the described row: Expanded description + gap +
-      // right subtitle Text.
-      final Finder describedSubtitleRow = find.byWidgetPredicate(
-        (Widget widget) =>
-            widget is Row &&
-            widget.children.length == 3 &&
-            widget.children[0] is Expanded &&
-            widget.children[1] is SizedBox &&
-            widget.children[2] is Text,
+      // Protocol labels now live in the trailing row, vertically centered
+      // with the ping controls.
+      final Rect describedProtocol = tester.getRect(find.text('vless'));
+      final Rect describedPing = tester.getRect(
+        find.byIcon(Icons.network_check).first,
       );
-      expect(describedSubtitleRow, findsOneWidget);
-      final Rect describedSubtitle = tester.getRect(describedSubtitleRow);
-      final Rect description = tester.getRect(find.text('Описание сервера'));
-      final Rect protocol = tester.getRect(find.text('vless'));
-      // The description hugs the LEFT edge of the subtitle row and sits
-      // horizontally left of the protocol...
-      expect(description.left, closeTo(describedSubtitle.left, 2));
-      expect(description.right, lessThan(protocol.left));
-      // ... the protocol hugs the RIGHT edge: nothing renders right of it.
-      expect(protocol.right, closeTo(describedSubtitle.right, 2));
+      expect(
+        describedProtocol.center.dy,
+        closeTo(describedPing.center.dy, 0.5),
+      );
 
-      // The sibling WITHOUT a description shows only a gap + protocol
-      // subtitle row, and the protocol is still flush right.
-      final Finder plainSubtitleRow = find.byWidgetPredicate(
-        (Widget widget) =>
-            widget is Row &&
-            widget.children.length == 2 &&
-            widget.children[0] is Spacer &&
-            widget.children[1] is Text,
-      );
-      expect(plainSubtitleRow, findsOneWidget);
-      final Rect plainSubtitle = tester.getRect(plainSubtitleRow);
+      // The decoded description stays in the subtitle under the title.
+      final Rect describedTitle = tester.getRect(find.text('Название'));
+      final Rect describedText = tester.getRect(find.text('Описание сервера'));
+      expect(describedText.left, closeTo(describedTitle.left, 2));
+      expect(describedText.top, greaterThan(describedTitle.bottom));
+
+      // The sibling WITHOUT a description also keeps its protocol level with
+      // its own ping control.
       final Rect plainProtocol = tester.getRect(find.text('trojan'));
-      expect(plainProtocol.right, closeTo(plainSubtitle.right, 2));
+      final Rect plainPing = tester.getRect(
+        find.byIcon(Icons.network_check).last,
+      );
+      expect(plainProtocol.center.dy, closeTo(plainPing.center.dy, 0.5));
 
       // Delay-key identity: the button - and the fired callback - key on
       // the RAW tag, not the display title.

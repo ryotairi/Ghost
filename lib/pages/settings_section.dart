@@ -5,6 +5,18 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
+/// Consistent vertical rhythm between top-level settings cards.
+const double settingsSectionGap = 16;
+
+/// ExteraNext-style group surface, stepped one tonal level lower in dark mode
+/// so settings containers stay clearly darker than fields and controls.
+Color settingsContainerColor(BuildContext context) {
+  final ColorScheme colors = Theme.of(context).colorScheme;
+  return colors.brightness == Brightness.dark
+      ? colors.surfaceContainer
+      : colors.surfaceContainerHigh;
+}
+
 /// The header row of a settings section, also usable standalone for sections
 /// whose rows are already a flat list (no grouping wrapper needed).
 ///
@@ -20,8 +32,7 @@ class SettingsSectionHeader extends StatelessWidget {
     final TextTheme textTheme = Theme.of(context).textTheme;
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       title: Text(
         title,
         style: textTheme.titleSmall?.copyWith(
@@ -68,10 +79,10 @@ class SettingsIconAvatar extends StatelessWidget {
 
   final IconData icon;
 
-  /// Avatar fill; defaults to `colorScheme.secondary`.
+  /// Avatar fill; defaults to `colorScheme.secondaryContainer`.
   final Color? backgroundColor;
 
-  /// Glyph color; defaults to `colorScheme.onSecondary`.
+  /// Glyph color; defaults to `colorScheme.onSecondaryContainer`.
   final Color? iconColor;
 
   final double radius;
@@ -81,14 +92,14 @@ class SettingsIconAvatar extends StatelessWidget {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return CircleAvatar(
       radius: radius,
-      backgroundColor: backgroundColor ?? colorScheme.secondary,
-      child: Icon(icon, color: iconColor ?? colorScheme.onSecondary),
+      backgroundColor: backgroundColor ?? colorScheme.secondaryContainer,
+      child: Icon(icon, color: iconColor ?? colorScheme.onSecondaryContainer),
     );
   }
 }
 
-/// One settings group: the ExteraNext `Material` card (surfaceContainerHigh,
-/// rounded, hard-clipped) under a [SettingsSectionHeader].
+/// One settings group: the ExteraNext `Material` card with an 18 dp radius,
+/// hard clipping and its [SettingsSectionHeader] inside the same surface.
 ///
 /// Used for FORM content (text fields, dropdowns, segmented buttons and
 /// switches): the children get a symmetric padding so they never touch the
@@ -109,31 +120,32 @@ class SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SettingsSectionHeader(title: title),
-        Material(
-          color: colorScheme.surfaceContainerHigh,
-          borderRadius: GhostShape.groupRadius,
-          clipBehavior: Clip.hardEdge,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Material(
+      color: settingsContainerColor(context),
+      borderRadius: GhostShape.groupRadius,
+      clipBehavior: Clip.hardEdge,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SettingsSectionHeader(title: title),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: children,
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
-/// A group of tappable/switchable settings ROWS, copied from ExteraNext's
-/// settings list: one clipped, rounded `Material` card with a [ListDivider]
-/// between the rows and no extra padding (ListTiles pad themselves).
+/// A list of settings rows rendered as ONE tonal card, separated by
+/// [ListDivider]s exactly like ExteraNext's grouped lists.
+///
+/// Keeping every row in the same surface (instead of giving each row its own
+/// card and spacing) makes the settings column read as consistent groups.
 class SettingsTileGroup extends StatelessWidget {
   const SettingsTileGroup({super.key, required this.children});
 
@@ -141,9 +153,8 @@ class SettingsTileGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return Material(
-      color: colorScheme.surfaceContainerHigh,
+      color: settingsContainerColor(context),
       borderRadius: GhostShape.groupRadius,
       clipBehavior: Clip.hardEdge,
       child: Column(
@@ -224,7 +235,7 @@ class SettingsSwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? subtitle = this.subtitle;
-    return SwitchListTile.adaptive(
+    return SwitchListTile(
       contentPadding: contentPadding,
       secondary: icon == null ? null : SettingsIconAvatar(icon: icon!),
       title: Text(title),

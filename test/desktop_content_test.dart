@@ -60,12 +60,15 @@ void main() {
     expect(rect.left, moreOrLessEquals(0, epsilon: 0.1));
   });
 
-  testWidgets('mobile layout remains full-width even on a wide tablet', (
+  testWidgets('wide tablets also use a centered readable content column', (
     WidgetTester tester,
   ) async {
     await pumpContent(tester, TargetPlatform.android, 1400);
     final Rect rect = tester.getRect(find.byKey(contentKey));
-    expect(rect.width, moreOrLessEquals(1400, epsilon: 0.1));
-    expect(rect.left, moreOrLessEquals(0, epsilon: 0.1));
+    expect(
+      rect.width,
+      moreOrLessEquals(DesktopContent.maxContentWidth, epsilon: 0.1),
+    );
+    expect(rect.left, moreOrLessEquals((1400 - rect.width) / 2, epsilon: 0.1));
   });
 }

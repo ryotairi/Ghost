@@ -252,32 +252,84 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Taps a subscription/Ungrouped filter chip by group id.
+  Future<void> selectGroup(WidgetTester tester, String groupId) async {
+    final String key = groupId == 'ungrouped'
+        ? 'server-selection-ungrouped'
+        : 'server-selection-subscription-$groupId';
+    final Finder chip = find.byKey(ValueKey<String>(key));
+    await ensureHittable(tester, chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets(
-    'dashboard embeds the server picker with both groups collapsed by default',
+    'dashboard shows subscription chips and the selected group as an MD3 server list',
     (WidgetTester tester) async {
       await seedBoth();
       await pumpDashboard(tester);
 
       // The picker is embedded as a sliver in the Dashboard's one outer
-      // CustomScrollView; there is no nested ListView.
+      // CustomScrollView; the only ListView is the horizontal chip row.
       expect(find.byType(ServerSelectionSliver), findsOneWidget);
       expect(find.byType(CustomScrollView), findsOneWidget);
-      expect(find.byType(ListView), findsNothing);
-      expect(find.byIcon(Icons.expand_more), findsNWidgets(3));
-      expect(find.text('NetSub'), findsOneWidget);
+      expect(find.byType(ListView), findsOneWidget);
+      expect(
+        find.byKey(
+          const ValueKey<String>('server-selection-subscription-sub-1'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('server-selection-ungrouped')),
+        findsOneWidget,
+      );
+      // The Statistics toggle keeps its expand_more chevron; there are no
+      // expanding group cards any more.
+      expect(find.byIcon(Icons.expand_more), findsOneWidget);
+      // NetSub appears on its chip and on the selected group's toolbar.
+      expect(find.text('NetSub'), findsNWidgets(2));
       expect(find.text('Ungrouped'), findsOneWidget);
 
-      // Both tiles start collapsed; no server row leaks outside the groups.
-      expect(find.text('subs-alpha'), findsNothing);
-      expect(find.text('subs-beta'), findsNothing);
+      // The first group is selected by default, so only its servers show.
+      expect(find.text('subs-alpha'), findsOneWidget);
+      expect(find.text('subs-beta'), findsOneWidget);
       expect(find.text('plain-solo'), findsNothing);
       expect(find.text('plain-second'), findsNothing);
-      // The collapsed pickers still carry the subtitle summaries.
       expect(find.text('subs-alpha - 2 servers'), findsOneWidget);
-      expect(find.text('nothing selected - 2 servers'), findsOneWidget);
+
+      // Switching chips swaps the server list without nested expansion.
+      await selectGroup(tester, 'ungrouped');
+      expect(find.text('plain-solo'), findsOneWidget);
+      expect(find.text('plain-second'), findsOneWidget);
+      expect(find.text('subs-alpha'), findsNothing);
+
       // The statistics panel is hidden; only the Statistics toggle shows.
       expect(find.byIcon(Icons.bar_chart), findsOneWidget);
       expect(find.text('Uptime'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'connection panel shows the active server name without a profile prefix',
+    (WidgetTester tester) async {
+      await seedBoth();
+      await profiles.selectServer('sub-1', 'subs-beta');
+      await pumpDashboard(tester);
+
+      final Finder panel = find.byKey(
+        const ValueKey<String>('vpn-connection-panel'),
+      );
+      expect(panel, findsOneWidget);
+      expect(
+        find.descendant(of: panel, matching: find.text('subs-beta')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: panel, matching: find.text('NetSub')),
+        findsNothing,
+      );
+      expect(find.textContaining('Active profile'), findsNothing);
     },
   );
 
@@ -291,6 +343,10 @@ void main() {
       expect(find.text('Upload'), findsNothing);
       expect(find.text('Download'), findsNothing);
       expect(find.text('connection(s)'), findsNothing);
+      expect(
+        tester.getRect(find.text('Statistics')).top,
+        lessThan(tester.getRect(find.text('subs-alpha')).top),
+      );
 
       // Tap the toggle (scroll it into view first; the picker's cards push
       // it around the viewport on small test surfaces).
@@ -325,35 +381,46 @@ void main() {
     },
   );
 
-  testWidgets('hero connect button is icon-only with a large power glyph', (
+  testWidgets('VPN action and status live in the floating bottom panel', (
     WidgetTester tester,
   ) async {
     await seedBoth();
     await pumpDashboard(tester);
 
-    // Exactly one FilledButton (the hero connect button) and it renders no
-    // text anywhere: icon-only, no label descendant, no 'Connect' text.
-    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(ConnectionPanel), findsOneWidget);
     expect(
-      find.descendant(
-        of: find.byType(FilledButton),
-        matching: find.byType(Text),
-      ),
-      findsNothing,
+      find.byKey(const ValueKey<String>('vpn-connection-panel')),
+      findsOne,
     );
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
-
-    // The only glyph is the power button, sized to dominate the 124 px
-    // inner circle (at least half of it).
     expect(find.byIcon(Icons.power_settings_new), findsOneWidget);
     expect(
       tester.widget<Icon>(find.byIcon(Icons.power_settings_new)).size,
-      greaterThanOrEqualTo(60),
+      lessThan(60),
+      reason: 'the old dashboard-sized hero button must be gone',
     );
-
-    // The localized action label rides on the tooltip - the only
-    // affordance left, and the screen-reader name for the button.
     expect(find.byTooltip('Connect'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(ConnectionPanel),
+        matching: find.text('Statistics'),
+      ),
+      findsNothing,
+      reason:
+          'Statistics belongs above the server list, not inside the VPN dock',
+    );
+    final Rect scrollView = tester.getRect(find.byType(CustomScrollView));
+    final Rect dock = tester.getRect(
+      find.byKey(const ValueKey<String>('vpn-connection-panel')),
+    );
+    expect(
+      scrollView.bottom,
+      greaterThan(dock.top),
+      reason: 'the list must extend behind the floating overlay',
+    );
+    expect(scrollView.bottom - dock.bottom, moreOrLessEquals(16));
 
     // Enabled while disconnected; deliberately NOT tapped (that would
     // attempt a real engine start).
@@ -361,6 +428,49 @@ void main() {
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNotNull,
     );
+  });
+
+  testWidgets('server list reserves clearance below the floating VPN panel', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await seedBoth();
+    await pumpDashboard(tester);
+
+    final Finder clearance = find.byKey(
+      const ValueKey<String>('dashboard-connection-clearance'),
+    );
+    expect(
+      tester.getSize(clearance).height,
+      ConnectionPanel.listBottomClearance,
+    );
+
+    await tester.ensureVisible(clearance);
+    await tester.pumpAndSettle();
+    final Rect lastServer = tester.getRect(find.text('subs-beta'));
+    final Rect panel = tester.getRect(
+      find.byKey(const ValueKey<String>('vpn-connection-panel')),
+    );
+    expect(lastServer.bottom, lessThanOrEqualTo(panel.top));
+  });
+
+  testWidgets('narrow screens use a compact icon-only VPN action', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await seedBoth();
+    await pumpDashboard(tester);
+
+    final Finder button = find.byKey(
+      const ValueKey<String>('vpn-connect-button'),
+    );
+    expect(button, findsOneWidget);
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byTooltip('Connect'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -373,9 +483,7 @@ void main() {
 
       // Expand the subscription card and pick the SECOND server while
       // disconnected: the pick must persist as the prestart choice.
-      await ensureHittable(tester, find.text('NetSub'));
-      await tester.tap(find.text('NetSub'));
-      await tester.pumpAndSettle();
+      await selectGroup(tester, 'sub-1');
       expect(find.text('subs-alpha'), findsOneWidget);
       expect(find.text('subs-beta'), findsOneWidget);
 
@@ -400,8 +508,17 @@ void main() {
       // The ordinary profile is untouched.
       expect(reloaded.getProfile('plain-1')!.selectedServer, '');
 
-      // The picked row now carries the check marker.
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      // The picked row is the selected MD3 row (tonal fill, no leading
+      // check glyph in the compact list).
+      final Finder pickedServer = find.descendant(
+        of: find.byType(ServerSelectionSliver),
+        matching: find.text('subs-beta'),
+      );
+      final ListTile pickedTile = tester.widget<ListTile>(
+        find.ancestor(of: pickedServer, matching: find.byType(ListTile)),
+      );
+      expect(pickedTile.selected, isTrue);
+      expect(find.byIcon(Icons.check_circle), findsNothing);
     },
   );
 
@@ -416,22 +533,13 @@ void main() {
         .width;
     // Last app-bar action: its 48dp tap target ends 16dp from the right
     // edge, so the glyph sits on the same inset as the section content.
-    final Finder addButton = find.ancestor(
-      of: find.byIcon(Icons.add),
-      matching: find.byType(IconButton),
-    );
     final Finder editButton = find.ancestor(
       of: find.byIcon(Icons.edit_outlined),
       matching: find.byType(IconButton),
     );
     expect(
-      viewportWidth - tester.getRect(addButton).right,
+      viewportWidth - tester.getRect(editButton).right,
       moreOrLessEquals(16, epsilon: 0.1),
-    );
-    // The Profiles edit action's tap target ends on exactly the same line.
-    expect(
-      tester.getRect(addButton).right,
-      moreOrLessEquals(tester.getRect(editButton).right, epsilon: 0.1),
     );
   });
 
@@ -501,9 +609,7 @@ void main() {
 
     // Expand the subscription card: with no live client the rows must look
     // exactly as before the feature (no badge, no network_check button).
-    await ensureHittable(tester, find.text('NetSub'));
-    await tester.tap(find.text('NetSub'));
-    await tester.pumpAndSettle();
+    await selectGroup(tester, 'sub-1');
     expect(find.text('subs-alpha'), findsOneWidget);
     expect(find.text('subs-beta'), findsOneWidget);
     expect(find.byIcon(Icons.network_check), findsNothing);
@@ -524,9 +630,7 @@ void main() {
 
       // The ACTIVE subscription's rows carry the per-server ping controls
       // (stable keys derived from profile id + tag).
-      await ensureHittable(tester, find.text('NetSub'));
-      await tester.tap(find.text('NetSub'));
-      await tester.pumpAndSettle();
+      await selectGroup(tester, 'sub-1');
       expect(find.byIcon(Icons.network_check), findsNWidgets(2));
       expect(find.byType(DelayBadge), findsNWidgets(2));
       final Finder pingButton = find.byKey(
@@ -534,8 +638,10 @@ void main() {
       );
       expect(pingButton, findsOneWidget);
 
-      // Untested rows show the plain '-' badge.
-      expect(find.text('-'), findsNWidgets(2));
+      // Untested rows have no placeholder badge at all.
+      expect(find.text('-'), findsNothing);
+      expect(tester.getSize(find.byType(DelayBadge).first), Size.zero);
+      expect(tester.getSize(find.byType(DelayBadge).last), Size.zero);
 
       // Tap the ping control: the API is probed with the generate_204 URL
       // (the completion is parked on the fake's gate) and the row shows its
@@ -572,9 +678,7 @@ void main() {
     // A missing entry makes the fake client THROW (API failure path).
     fakeClient.nextResults['subs-beta'] = null;
 
-    await ensureHittable(tester, find.text('NetSub'));
-    await tester.tap(find.text('NetSub'));
-    await tester.pumpAndSettle();
+    await selectGroup(tester, 'sub-1');
 
     final Finder pingButton = find.byKey(
       const ValueKey<String>('server-delay-sub-1-subs-beta'),
@@ -589,9 +693,11 @@ void main() {
     fakeClient.gate.complete();
     await tester.pumpAndSettle();
     expect(find.text('timeout'), findsOneWidget);
-    expect(find.text('subs-alpha'), findsOneWidget);
-    // The sibling row's badge is untouched ('-'), not 'timeout'.
-    expect(find.text('-'), findsOneWidget);
+    // The sibling row is still rendered (its title also appears in the
+    // now-playing subtitle below, hence findsWidgets); its untested badge is
+    // hidden, not a '-' placeholder.
+    expect(find.text('subs-alpha'), findsWidgets);
+    expect(find.text('-'), findsNothing);
   });
 
   testWidgets('connected: inactive profile rows carry no ping controls', (
@@ -599,23 +705,21 @@ void main() {
   ) async {
     await pumpConnectedDashboard(tester, activeId: 'sub-1');
 
-    // Expand the INACTIVE ordinary profile's Ungrouped card as well.
-    await ensureHittable(tester, find.text('Ungrouped'));
-    await tester.tap(find.text('Ungrouped'));
-    await tester.pumpAndSettle();
+    // Show the ordinary profiles' Ungrouped group as well.
+    await selectGroup(tester, 'ungrouped');
     expect(find.text('plain-solo'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('plain-second'),
       200,
-      scrollable: find.descendant(
-        of: find.byType(CustomScrollView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     // Then expand the ACTIVE subscription card.
-    await ensureHittable(tester, find.text('NetSub'));
-    await tester.tap(find.text('NetSub'));
-    await tester.pumpAndSettle();
+    await selectGroup(tester, 'sub-1');
 
     // Only the active profile's two rows have ping controls (and only they
     // carry a stable key); the ordinary (inactive) rows have no delay UI.
@@ -669,9 +773,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await ensureHittable(tester, find.text('NetSub'));
-      await tester.tap(find.text('NetSub'));
-      await tester.pumpAndSettle();
+      await selectGroup(tester, 'sub-1');
 
       await tester.tap(
         find.byKey(const ValueKey<String>('subscription-delay-all-sub-1')),
@@ -737,7 +839,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Check connection'), findsOneWidget);
+    expect(find.byTooltip('Check connection'), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey<String>('connection-probe-button')),
     );
@@ -783,27 +885,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Check connection'), findsOneWidget);
+    expect(find.byTooltip('Check connection'), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey<String>('connection-probe-button')),
     );
     await tester.pumpAndSettle();
 
-    // The button's label is EXACTLY the IP: the localized `ip - country`
+    // The result line is EXACTLY the IP: the localized `ip - country`
     // template is bypassed for an IP-only provider, so no separator (with
     // or without a trailing space) and no country part are appended.
     expect(find.text('198.51.100.8'), findsOneWidget);
-    expect(
-      tester
-          .widget<Text>(
-            find.descendant(
-              of: find.byKey(const ValueKey<String>('connection-probe-button')),
-              matching: find.byType(Text),
-            ),
-          )
-          .data,
-      '198.51.100.8',
-    );
   });
 
   testWidgets('connection check is hidden without an enabled local proxy', (
@@ -820,7 +911,7 @@ void main() {
     );
     await pumpConnectedDashboard(tester, activeId: 'sub-1');
 
-    expect(find.text('Check connection'), findsNothing);
+    expect(find.byTooltip('Check connection'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('connection-probe-button')),
       findsNothing,
@@ -839,9 +930,7 @@ void main() {
         delayMs: 87,
       );
 
-      await ensureHittable(tester, find.text('NetSub'));
-      await tester.tap(find.text('NetSub'));
-      await tester.pumpAndSettle();
+      await selectGroup(tester, 'sub-1');
 
       // Fire the probe and leave it parked on the gate.
       await tester.tap(
@@ -873,8 +962,8 @@ void main() {
       await seedBoth();
       await pumpDashboard(tester);
 
-      // The subscription group header carries the keyed sync button; the
-      // ordinary Ungrouped header does not.
+      // The subscription toolbar carries the keyed sync button; the
+      // ordinary Ungrouped toolbar does not.
       final Finder syncButton = find.byKey(
         const ValueKey<String>('subscription-update-sub-1'),
       );
@@ -885,16 +974,15 @@ void main() {
       );
       expect(find.byTooltip('Update subscription'), findsOneWidget);
 
-      // Tapping it does NOT expand the header (the IconButton owns the
-      // tap): no server row leaks out - instead the shared
-      // direct/whitelist choice dialog for ONE subscription opens.
+      // Tapping it opens the shared direct/whitelist choice dialog for ONE
+      // subscription; it does not disturb the visible server rows.
       await ensureHittable(tester, syncButton);
       await tester.tap(syncButton);
       await tester.pumpAndSettle();
       expect(find.text('How to update?'), findsOneWidget);
       expect(find.text('Direct'), findsOneWidget);
       expect(find.textContaining('Whitelist mode'), findsOneWidget);
-      expect(find.text('subs-alpha'), findsNothing);
+      expect(find.text('subs-alpha'), findsOneWidget);
 
       // Cancel: the dialog closes without fetching or updating anything.
       await tester.tap(find.text('Cancel'));
@@ -902,16 +990,12 @@ void main() {
       expect(find.text('How to update?'), findsNothing);
 
       // The profile keeps its old config and (unchanged) updatedAt; the
-      // header stays collapsed and the group was never expanded.
+      // chip selection and server list stay intact.
       final Profile unchanged = ProfileStore(preferences: preferences)
           .getProfile('sub-1')!;
       expect(unchanged.updatedAt, DateTime(2026, 1, 1));
       expect(find.textContaining('Updating'), findsNothing);
-      final Finder ungroupedCard = find.byKey(
-        const ValueKey<String>('server-selection-ungrouped'),
-      );
-      await tester.tap(ungroupedCard);
-      await tester.pumpAndSettle();
+      await selectGroup(tester, 'ungrouped');
       expect(find.text('plain-solo'), findsOneWidget);
       expect(find.text('subs-alpha'), findsNothing);
     },

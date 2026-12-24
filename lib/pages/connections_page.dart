@@ -10,6 +10,8 @@ import '../backend/clash_api_client.dart';
 import '../controllers/connection_controller.dart';
 import '../utils/format.dart';
 import '../utils/l10n.dart';
+import 'desktop_content.dart';
+import 'shell_navigation.dart';
 
 /// Per-connection rate estimate derived from successive `GET /connections`
 /// snapshots.
@@ -203,8 +205,11 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     final ClashApiClient? client = context.watch<ConnectionController>().client;
     if (client == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(context.l10n.navConnections)),
-        body: const _NotConnectedView(),
+        appBar: AppBar(
+          leading: shellAppBarLeading(context),
+          title: Text(context.l10n.navConnections),
+        ),
+        body: const DesktopContent(child: _NotConnectedView()),
       );
     }
     // Scheduling side effects from build is safe here: the post-frame
@@ -219,6 +224,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
         snapshot?.connections ?? const <ConnectionInfo>[];
     return Scaffold(
       appBar: AppBar(
+        leading: shellAppBarLeading(context),
         title: Text(context.l10n.navConnections),
         actions: <Widget>[
           IconButton(
@@ -235,83 +241,94 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           ),
         ],
       ),
-      body: connections.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+      body: DesktopContent(
+        child: connections.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.south_east,
+                      size: 48,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error ?? context.l10n.connectionsEmpty,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              )
+            : Column(
                 children: <Widget>[
-                  Icon(
-                    Icons.south_east,
-                    size: 48,
-                    color: colorScheme.onSurfaceVariant,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Text(
+                          context.l10n.connectionsActiveCount(
+                            connections.length,
+                          ),
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                        const Spacer(),
+                        Text(
+                          context.l10n.connectionsTotals(
+                            formatBytes(snapshot?.uploadTotal ?? 0),
+                            formatBytes(snapshot?.downloadTotal ?? 0),
+                          ),
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _error ?? context.l10n.connectionsEmpty,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                    textAlign: TextAlign.center,
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      child: Text(
+                        _error!,
+                        style: TextStyle(
+                          color: colorScheme.error,
+                          fontSize: 12,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: _refresh,
+                      child: ListView.builder(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.only(
+                          bottom: shellFloatingPanelClearance,
+                        ),
+                        itemCount: connections.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          return _ConnectionTile(
+                            connection: connections[index],
+                            rates: _rates[connections[index].id],
+                            onClose: () =>
+                                unawaited(_close(connections[index])),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ],
               ),
-            )
-          : Column(
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        context.l10n.connectionsActiveCount(connections.length),
-                        style: Theme.of(context).textTheme.labelLarge
-                            ?.copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                      const Spacer(),
-                      Text(
-                        context.l10n.connectionsTotals(
-                          formatBytes(snapshot?.uploadTotal ?? 0),
-                          formatBytes(snapshot?.downloadTotal ?? 0),
-                        ),
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: colorScheme.error, fontSize: 12),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: _refresh,
-                    child: ListView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.only(bottom: 16),
-                      itemCount: connections.length,
-                      itemBuilder: (BuildContext context, int index) {
-                        return _ConnectionTile(
-                          connection: connections[index],
-                          rates: _rates[connections[index].id],
-                          onClose: () => unawaited(_close(connections[index])),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ],
-            ),
+      ),
     );
   }
 }

@@ -20,10 +20,13 @@ import 'controllers/logs_controller.dart';
 import 'controllers/profiles_controller.dart';
 import 'controllers/settings_controller.dart';
 import 'pages/app_update_dialog.dart';
+import 'pages/connections_page.dart';
 import 'pages/dashboard_page.dart';
-import 'pages/desktop_content.dart';
 import 'pages/linux_sudo_dialog.dart';
+import 'pages/logs_page.dart';
+import 'pages/settings_device_identity_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/shell_navigation.dart';
 import 'theme.dart';
 import 'utils/l10n.dart';
 
@@ -168,9 +171,10 @@ class _GhostAppState extends State<GhostApp> with WidgetsBindingObserver {
   }
 }
 
-/// Responsive navigation shell: NavigationRail on wide windows/tablets,
-/// NavigationBar on compact screens. Page state survives tab switches via
-/// an [IndexedStack].
+/// Responsive Material 3 navigation shell: a permanent NavigationDrawer on
+/// desktops/tablets and a modal drawer on compact phones. Page state survives
+/// destination switches via an [IndexedStack], while one floating VPN panel
+/// stays visible above every destination.
 class GhostShell extends StatefulWidget {
   const GhostShell({
     super.key,
@@ -191,23 +195,29 @@ class GhostShell extends StatefulWidget {
 }
 
 class _GhostShellState extends State<GhostShell> {
-  /// Minimum width at which the NavigationRail is shown instead of the
-  /// bottom NavigationBar.
-  static const double _railBreakpoint = 800;
+  /// ExteraNext's column breakpoint (2 * 380 + 80): the permanent drawer is
+  /// shown only when the WINDOW is wide enough. A narrow desktop window uses
+  /// the same modal drawer as a phone instead of always pinning the sidebar.
+  static const double _drawerBreakpoint = 840;
+  static const double _drawerWidth = 280;
 
-  static const List<IconData> _icons = <IconData>[
-    Icons.dashboard_outlined,
-    Icons.settings_outlined,
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  late final List<Widget> _pages = <Widget>[
+    const DashboardPage(showConnectionPanel: false),
+    const GeneralSettingsPage(),
+    const SettingsDeviceIdentityPage(),
+    if (PlatformCapabilities.current.supportsSplitTunnel)
+      const AppsSettingsPage(),
+    const RoutesSettingsPage(),
+    const ConnectionsPage(),
+    const LogsPage(),
   ];
-
-  static const List<IconData> _selectedIcons = <IconData>[
-    Icons.dashboard,
-    Icons.settings,
-  ];
-
-  static const List<Widget> _pages = <Widget>[DashboardPage(), SettingsPage()];
 
   int _index = 0;
+
+  /// Destinations are mounted on first use, then kept alive by IndexedStack.
+  final Set<int> _visited = <int>{0};
 
   /// Controllers observed for the deferred tunnel-proxied update retry;
   /// attached once the providers exist (after the first frame) and detached
@@ -441,34 +451,132 @@ class _GhostShellState extends State<GhostShell> {
   }
 
   void _select(int value) {
-    if (value == _index) {
-      return;
+    if (value != _index) {
+      setState(() {
+        _index = value;
+        _visited.add(value);
+      });
     }
-    setState(() {
-      _index = value;
-    });
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState!.closeDrawer();
+    }
   }
 
-  List<NavigationRailDestination> _buildRailDestinations(List<String> labels) {
-    return <NavigationRailDestination>[
-      for (int i = 0; i < labels.length; i++)
-        NavigationRailDestination(
-          icon: Icon(_icons[i]),
-          selectedIcon: Icon(_selectedIcons[i]),
-          label: Text(labels[i]),
+  List<_ShellDestination> _destinations(BuildContext context) {
+    return <_ShellDestination>[
+      _ShellDestination(
+        label: context.l10n.navDashboard,
+        icon: Icons.dashboard_outlined,
+        selectedIcon: Icons.dashboard,
+      ),
+      _ShellDestination(
+        label: context.l10n.settingsTabGeneral,
+        icon: Icons.tune_outlined,
+        selectedIcon: Icons.tune,
+      ),
+      _ShellDestination(
+        label: context.l10n.settingsDeviceIdentity,
+        icon: Icons.fingerprint,
+        selectedIcon: Icons.fingerprint,
+      ),
+      if (PlatformCapabilities.current.supportsSplitTunnel)
+        _ShellDestination(
+          label: context.l10n.settingsTabApps,
+          icon: Icons.apps_outlined,
+          selectedIcon: Icons.apps,
         ),
+      _ShellDestination(
+        label: context.l10n.settingsTabRoutes,
+        icon: Icons.alt_route,
+        selectedIcon: Icons.alt_route,
+      ),
+      _ShellDestination(
+        label: context.l10n.navConnections,
+        icon: Icons.lan_outlined,
+        selectedIcon: Icons.lan,
+      ),
+      _ShellDestination(
+        label: context.l10n.navLogs,
+        icon: Icons.receipt_long_outlined,
+        selectedIcon: Icons.receipt_long,
+      ),
     ];
   }
 
-  List<Widget> _buildBarDestinations(List<String> labels) {
-    return <Widget>[
-      for (int i = 0; i < labels.length; i++)
-        NavigationDestination(
-          icon: Icon(_icons[i]),
-          selectedIcon: Icon(_selectedIcons[i]),
-          label: labels[i],
+  NavigationDrawerDestination _drawerDestination(
+    _ShellDestination destination,
+  ) {
+    return NavigationDrawerDestination(
+      icon: Icon(destination.icon),
+      selectedIcon: Icon(destination.selectedIcon),
+      label: Expanded(
+        child: Text(destination.label, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  Widget _buildDrawer(
+    List<_ShellDestination> destinations, {
+    required bool permanent,
+  }) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final Widget drawer = NavigationDrawer(
+      key: const ValueKey<String>('app-navigation-drawer'),
+      selectedIndex: _index,
+      onDestinationSelected: _select,
+      elevation: permanent ? 0 : 1,
+      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 20, 28, 16),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Ghost',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          ),
         ),
-    ];
+        _drawerDestination(destinations.first),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 20, 28, 8),
+          child: Text(
+            context.l10n.navSettings,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: colorScheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        for (final _ShellDestination destination in destinations.skip(1))
+          _drawerDestination(destination),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+          child: Divider(),
+        ),
+        SettingsDrawerActions(
+          urlOpener: widget.urlOpener,
+          updateChecker: widget.updateChecker,
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+    if (!permanent) {
+      return drawer;
+    }
+    // The pinned desktop/tablet sidebar is flush with the window edge, so it
+    // must not keep the modal drawer's rounded trailing corners.
+    final ThemeData theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        // NavigationDrawer delegates its surface to Drawer, whose shape is
+        // controlled by DrawerThemeData.
+        drawerTheme: theme.drawerTheme.copyWith(
+          shape: const RoundedRectangleBorder(),
+        ),
+      ),
+      child: drawer,
+    );
   }
 
   @override
@@ -485,49 +593,61 @@ class _GhostShellState extends State<GhostShell> {
 
   @override
   Widget build(BuildContext context) {
-    // Localized navigation labels: resolvable here where context is below
-    // the MaterialApp (which wires the localizations delegates above). The
-    // shell keeps only Dashboard and Settings: Profiles (management) and
-    // Groups (live groups/delays) are pushed routes from the Dashboard.
-    final List<String> labels = <String>[
-      context.l10n.navDashboard,
-      context.l10n.navSettings,
-    ];
+    final List<_ShellDestination> destinations = _destinations(context);
+    assert(destinations.length == _pages.length);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final bool wide = constraints.maxWidth >= _railBreakpoint;
-        if (wide) {
-          return Scaffold(
+        // Window width, not the host OS, decides whether the drawer is
+        // permanent (same responsive behavior as ExteraNext).
+        final bool permanent = constraints.maxWidth >= _drawerBreakpoint;
+        return ShellNavigationScope(
+          showMenuButton: !permanent,
+          openDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+          child: Scaffold(
+            key: _scaffoldKey,
+            drawer: permanent
+                ? null
+                : _buildDrawer(destinations, permanent: false),
             body: Row(
               children: <Widget>[
-                NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: _select,
-                  labelType: NavigationRailLabelType.all,
-                  destinations: _buildRailDestinations(labels),
-                ),
-                const VerticalDivider(width: 1, thickness: 1),
+                if (permanent)
+                  SizedBox(
+                    width: _drawerWidth,
+                    child: _buildDrawer(destinations, permanent: true),
+                  ),
                 Expanded(
-                  child: DesktopContent(
-                    child: IndexedStack(index: _index, children: _pages),
+                  child: Scaffold(
+                    extendBody: true,
+                    body: IndexedStack(
+                      index: _index,
+                      children: <Widget>[
+                        for (int i = 0; i < _pages.length; i++)
+                          if (_visited.contains(i))
+                            _pages[i]
+                          else
+                            const SizedBox.shrink(),
+                      ],
+                    ),
+                    bottomNavigationBar: const ConnectionPanel(),
                   ),
                 ),
               ],
             ),
-          );
-        }
-        return Scaffold(
-          body: DesktopContent(
-            child: IndexedStack(index: _index, children: _pages),
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: _select,
-            destinations: _buildBarDestinations(labels)
-                .cast<NavigationDestination>(),
           ),
         );
       },
     );
   }
+}
+
+class _ShellDestination {
+  const _ShellDestination({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
 }

@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../backend/device_identity.dart';
 import 'desktop_content.dart';
 import 'settings_section.dart';
+import 'shell_navigation.dart';
 
 /// Device identity page (settings menu "Device identity"): shows the
 /// generated HWID with copy/reset, the model/OS/OS-version overrides
@@ -177,16 +178,25 @@ class _SettingsDeviceIdentityPageState
     final DeviceIdentity identity = controller.identity;
     final String hwid = identity.hwid;
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.settingsDeviceIdentity)),
+      appBar: AppBar(
+        leading: shellAppBarLeading(context),
+        title: Text(context.l10n.settingsDeviceIdentity),
+      ),
       body: DesktopContent(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            shellFloatingPanelClearance,
+          ),
           children: <Widget>[
             // Hardware ID section: the generated HWID with copy and reset.
             SettingsSection(
               title: context.l10n.settingsDeviceHwidSection,
               children: <Widget>[
                 ListTile(
+                  contentPadding: EdgeInsets.zero,
                   title: Text(context.l10n.settingsDeviceHwid),
                   subtitle: Text(
                     hwid,
@@ -199,21 +209,25 @@ class _SettingsDeviceIdentityPageState
                   ),
                 ),
                 ListTile(
-                  subtitle: Text(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
                     context.l10n.settingsDeviceHwidSubtitle,
                     style: textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  trailing: FilledButton.tonalIcon(
-                    onPressed: () => _resetHwid(context),
-                    icon: const Icon(Icons.restart_alt),
-                    label: Text(context.l10n.settingsDeviceHwidReset),
+                  trailing: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _resetHwid(context),
+                      icon: const Icon(Icons.restart_alt),
+                      label: Text(context.l10n.settingsDeviceHwidReset),
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: settingsSectionGap),
             // Device values section: the model/OS/OS-version overrides.
             SettingsSection(
               title: context.l10n.settingsDeviceSection,
@@ -252,7 +266,7 @@ class _SettingsDeviceIdentityPageState
                 ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: settingsSectionGap),
             // User-Agent section: override (or default), quick templates and
             // the actually-sent value.
             SettingsSection(

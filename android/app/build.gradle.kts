@@ -52,6 +52,15 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+
+    packaging {
+        jniLibs {
+            // libbox.so is a ~100 MB Go shared library per ABI and compresses
+            // to roughly one third of that. Legacy packaging stores it
+            // compressed in the APK instead of copying it byte-for-byte.
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {

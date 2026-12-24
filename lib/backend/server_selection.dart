@@ -224,6 +224,45 @@ List<ProfileServer> serversFromConfigCached(String rawConfig) {
   return servers;
 }
 
+/// The concrete server the profile actually runs when its config is merged,
+/// for display purposes: the persisted [selectedServer] when it still
+/// resolves to an offered server, otherwise the selector's own `default`
+/// (what [ensureSelectedServer] leaves untouched), otherwise the first
+/// offered server. Returns null when the config offers no concrete servers.
+///
+/// Display-only, like [serverDisplayTag]: callers that need the raw tag for
+/// selection/persistence must keep using [Profile.selectedServer] directly.
+String? effectiveServerTag(String rawConfig, String selectedServer) {
+  final List<ProfileServer> servers = serversFromConfigCached(rawConfig);
+  if (servers.isEmpty) {
+    return null;
+  }
+  final String selected = selectedServer.trim();
+  bool isOffered(String tag) =>
+      servers.any((ProfileServer server) => server.tag == tag);
+  if (selected.isNotEmpty && isOffered(selected)) {
+    return selected;
+  }
+  final Map<String, Object?>? config = _decodeConfigObject(rawConfig);
+  if (config != null) {
+    // The same selector serversFromConfig offers: the generated `proxy`
+    // selector, else the one `route.final` names.
+    Object? selector = _selectorEntry(config['outbounds'], 'proxy');
+    if (selector == null) {
+      final Object? route = config['route'];
+      final Object? finalRaw = route is Map ? route['final'] : null;
+      if (finalRaw is String) {
+        selector = _selectorEntry(config['outbounds'], finalRaw);
+      }
+    }
+    final Object? defaultTag = selector is Map ? selector['default'] : null;
+    if (defaultTag is String && isOffered(defaultTag)) {
+      return defaultTag;
+    }
+  }
+  return servers.first.tag;
+}
+
 /// Returns [config] with the profile's persisted [selectedServer] applied,
 /// or [config] verbatim when the selection cannot (or need not) be applied.
 ///

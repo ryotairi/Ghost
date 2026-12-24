@@ -24,11 +24,39 @@ import 'settings_apps_tab.dart';
 import 'settings_device_identity_page.dart';
 import 'settings_routes_tab.dart';
 import 'settings_section.dart';
+import 'shell_navigation.dart';
+
+/// Opens Ghost's Telegram channel through the platform opener.
+Future<void> openGhostTelegram(
+  BuildContext context,
+  UrlOpener urlOpener,
+) async {
+  final AppLocalizations l10n = context.l10n;
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  final bool opened = await urlOpener(ghostTelegramUrl);
+  if (!opened && context.mounted) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(l10n.profilesOpenUrlFailed)));
+  }
+}
+
+/// Shows the shared Material about dialog from either Settings or the drawer.
+Future<void> showGhostAbout(BuildContext context) async {
+  final PackageInfo packageInfo = await PackageInfo.fromPlatform();
+  if (!context.mounted) return;
+  showAboutDialog(
+    context: context,
+    applicationName: 'Ghost',
+    applicationVersion: packageInfo.version,
+    applicationLegalese: context.l10n.settingsAboutLegalese,
+  );
+}
 
 /// Settings menu: each entry pushes a full-screen subpage - General (Clash
 /// API connection parameters, TUN/proxy connection mode, TUN stack, DNS
 /// servers/strategy, log level, system-proxy toggle and appearance; see
-/// [_GeneralSettingsPage]), Apps (Android split tunneling - Android only,
+/// [GeneralSettingsPage]), Apps (Android split tunneling - Android only,
 /// see [SettingsAppsTab]), Routes (user routing rules, see
 /// [SettingsRoutesTab]), plus the Connections ([ConnectionsPage]) and Logs
 /// ([LogsPage]) screens previously reachable from the bottom navigation.
@@ -53,36 +81,14 @@ class SettingsPage extends StatelessWidget {
   /// retry); injectable in tests so no real network occurs.
   final AppUpdateChecker updateChecker;
 
-  /// Opens [ghostTelegramUrl] through [urlOpener]; a `false` hand-off (the
-  /// opener never throws) is reported with a snackbar (same shape as the
-  /// profiles page's portal/support links).
-  Future<void> _openTelegram(BuildContext context) async {
-    final AppLocalizations l10n = context.l10n;
-    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    final bool opened = await urlOpener(ghostTelegramUrl);
-    if (!opened && context.mounted) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.profilesOpenUrlFailed)));
-    }
-  }
-
-  Future<void> _showAbout(BuildContext context) async {
-    final PackageInfo packageInfo = await PackageInfo.fromPlatform();
-    if (!context.mounted) return;
-    showAboutDialog(
-      context: context,
-      applicationName: 'Ghost',
-      applicationVersion: packageInfo.version,
-      applicationLegalese: context.l10n.settingsAboutLegalese,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final PlatformCapabilities capabilities = PlatformCapabilities.current;
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.navSettings)),
+      appBar: AppBar(
+        leading: shellAppBarLeading(context),
+        title: Text(context.l10n.navSettings),
+      ),
       body: DesktopContent(
         child: Column(
           children: <Widget>[
@@ -97,7 +103,7 @@ class SettingsPage extends StatelessWidget {
                       _SettingsEntry(
                         icon: Icons.tune,
                         title: context.l10n.settingsTabGeneral,
-                        page: const _GeneralSettingsPage(),
+                        page: const GeneralSettingsPage(),
                       ),
                       _SettingsEntry(
                         icon: Icons.fingerprint,
@@ -111,12 +117,12 @@ class SettingsPage extends StatelessWidget {
                         _SettingsEntry(
                           icon: Icons.apps,
                           title: context.l10n.settingsTabApps,
-                          page: const _AppsSettingsPage(),
+                          page: const AppsSettingsPage(),
                         ),
                       _SettingsEntry(
                         icon: Icons.alt_route,
                         title: context.l10n.settingsTabRoutes,
-                        page: const _RoutesSettingsPage(),
+                        page: const RoutesSettingsPage(),
                       ),
                       _SettingsEntry(
                         icon: Icons.lan,
@@ -130,7 +136,7 @@ class SettingsPage extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: settingsSectionGap),
                   SettingsTileGroup(
                     children: <Widget>[
                       _CheckUpdatesTile(
@@ -140,7 +146,7 @@ class SettingsPage extends StatelessWidget {
                       SettingsTile(
                         icon: Icons.info_outline,
                         title: context.l10n.settingsAboutThisApp,
-                        onTap: () => _showAbout(context),
+                        onTap: () => showGhostAbout(context),
                       ),
                     ],
                   ),
@@ -153,7 +159,7 @@ class SettingsPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
               child: Center(
                 child: TextButton(
-                  onPressed: () => _openTelegram(context),
+                  onPressed: () => openGhostTelegram(context, urlOpener),
                   child: Text(context.l10n.settingsTelegramChannel),
                 ),
               ),
@@ -161,6 +167,49 @@ class SettingsPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Non-navigation actions shown below the shell's drawer destinations.
+/// Keeping these actions beside the moved settings entries avoids a redundant
+/// Settings landing page while preserving all existing functionality.
+class SettingsDrawerActions extends StatelessWidget {
+  const SettingsDrawerActions({
+    super.key,
+    this.urlOpener = defaultUrlOpener,
+    this.updateChecker = const AppUpdateChecker(),
+  });
+
+  final UrlOpener urlOpener;
+  final AppUpdateChecker updateChecker;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _CheckUpdatesTile(
+          updateChecker: updateChecker,
+          urlOpener: urlOpener,
+          drawer: true,
+        ),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 28),
+          leading: const Icon(Icons.info_outline),
+          title: Text(context.l10n.settingsAboutThisApp),
+          onTap: () => showGhostAbout(context),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Center(
+            child: TextButton(
+              onPressed: () => openGhostTelegram(context, urlOpener),
+              child: Text(context.l10n.settingsTelegramChannel),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -201,10 +250,12 @@ class _CheckUpdatesTile extends StatefulWidget {
   const _CheckUpdatesTile({
     required this.updateChecker,
     required this.urlOpener,
+    this.drawer = false,
   });
 
   final AppUpdateChecker updateChecker;
   final UrlOpener urlOpener;
+  final bool drawer;
 
   @override
   State<_CheckUpdatesTile> createState() => _CheckUpdatesTileState();
@@ -276,16 +327,27 @@ class _CheckUpdatesTileState extends State<_CheckUpdatesTile> {
 
   @override
   Widget build(BuildContext context) {
+    final Widget? trailing = _checking
+        ? const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : null;
+    if (widget.drawer) {
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 28),
+        leading: const Icon(Icons.system_update_alt_outlined),
+        title: Text(context.l10n.settingsCheckUpdates),
+        trailing: trailing,
+        enabled: !_checking,
+        onTap: _checking ? null : _check,
+      );
+    }
     return SettingsTile(
       icon: Icons.system_update_alt_outlined,
       title: context.l10n.settingsCheckUpdates,
-      trailing: _checking
-          ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : null,
+      trailing: trailing,
       enabled: !_checking,
       onTap: _checking ? null : _check,
     );
@@ -294,14 +356,14 @@ class _CheckUpdatesTileState extends State<_CheckUpdatesTile> {
 
 /// The General subpage (formerly the General tab): the same settings form
 /// content, pushed as its own page from the settings menu.
-class _GeneralSettingsPage extends StatefulWidget {
-  const _GeneralSettingsPage();
+class GeneralSettingsPage extends StatefulWidget {
+  const GeneralSettingsPage({super.key});
 
   @override
-  State<_GeneralSettingsPage> createState() => _GeneralSettingsPageState();
+  State<GeneralSettingsPage> createState() => _GeneralSettingsPageState();
 }
 
-class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
+class _GeneralSettingsPageState extends State<GeneralSettingsPage> {
   late final TextEditingController _apiUrlController;
   late final TextEditingController _secretController;
   late String _logLevel;
@@ -591,70 +653,84 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     return Form(
       key: draft.formKey,
       autovalidateMode: AutovalidateMode.onUserInteraction,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            child: DropdownButtonFormField<String>(
-              initialValue: draft.type,
-              decoration: InputDecoration(
-                labelText: context.l10n.settingsDnsTypeLabel,
-              ),
-              items: <DropdownMenuItem<String>>[
-                for (final String type in DnsServer.types)
-                  DropdownMenuItem<String>(value: type, child: Text(type)),
-              ],
-              onChanged: (String? value) {
-                if (value == null) {
-                  return;
-                }
-                setState(() => draft.type = value);
-                _saveDns();
-              },
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final Widget typeField = DropdownButtonFormField<String>(
+            initialValue: draft.type,
+            decoration: InputDecoration(
+              labelText: context.l10n.settingsDnsTypeLabel,
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
-              controller: draft.server,
-              enabled: !local,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: context.l10n.settingsDnsAddressLabel,
-                hintText: local
-                    ? context.l10n.settingsDnsLocalHint
-                    : _addressHint(draft.type),
-                helperText: local
-                    ? context.l10n.settingsDnsLocalHelper
-                    : _portHint(draft.type),
-              ),
-              validator: (String? value) {
-                if (local) {
-                  return null;
-                }
-                if ((value ?? '').trim().isEmpty) {
-                  return context.l10n.settingsDnsAddressError;
-                }
+            items: <DropdownMenuItem<String>>[
+              for (final String type in DnsServer.types)
+                DropdownMenuItem<String>(value: type, child: Text(type)),
+            ],
+            onChanged: (String? value) {
+              if (value == null) {
+                return;
+              }
+              setState(() => draft.type = value);
+              _saveDns();
+            },
+          );
+          final Widget addressField = TextFormField(
+            controller: draft.server,
+            enabled: !local,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: context.l10n.settingsDnsAddressLabel,
+              hintText: local
+                  ? context.l10n.settingsDnsLocalHint
+                  : _addressHint(draft.type),
+              helperText: local
+                  ? context.l10n.settingsDnsLocalHelper
+                  : _portHint(draft.type),
+            ),
+            validator: (String? value) {
+              if (local) {
                 return null;
-              },
-              onChanged: (String value) => _saveDns(),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: IconButton(
-              tooltip: context.l10n.settingsRemoveServerTooltip,
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () {
-                setState(() {
-                  _dnsDrafts.removeAt(index).dispose();
-                });
-                _saveDns();
-              },
-            ),
-          ),
-        ],
+              }
+              if ((value ?? '').trim().isEmpty) {
+                return context.l10n.settingsDnsAddressError;
+              }
+              return null;
+            },
+            onChanged: (String value) => _saveDns(),
+          );
+          final Widget deleteButton = IconButton(
+            tooltip: context.l10n.settingsRemoveServerTooltip,
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () {
+              setState(() {
+                _dnsDrafts.removeAt(index).dispose();
+              });
+              _saveDns();
+            },
+          );
+
+          if (constraints.maxWidth < 440) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                typeField,
+                const SizedBox(height: 12),
+                addressField,
+                Align(alignment: Alignment.centerRight, child: deleteButton),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(child: typeField),
+              const SizedBox(width: 12),
+              Expanded(flex: 2, child: addressField),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: deleteButton,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -691,7 +767,10 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     final TextTheme textTheme = Theme.of(context).textTheme;
     final ThemeController themeController = context.watch<ThemeController>();
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.settingsTabGeneral)),
+      appBar: AppBar(
+        leading: shellAppBarLeading(context),
+        title: Text(context.l10n.settingsTabGeneral),
+      ),
       body: DesktopContent(
         child: _buildGeneralTab(colorScheme, textTheme, themeController),
       ),
@@ -711,7 +790,12 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
     final SettingsController controller = context.watch<SettingsController>();
     final PlatformCapabilities capabilities = PlatformCapabilities.current;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        shellFloatingPanelClearance,
+      ),
       children: <Widget>[
         SettingsSection(
           title: context.l10n.settingsSectionInbound,
@@ -722,7 +806,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ],
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: settingsSectionGap),
         // Connection mode: only offered where the app implements more than
         // one mode. Platforms without a TUN path (Windows, macOS, iOS) run
         // proxy mode and hide the selector entirely.
@@ -770,7 +854,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: settingsSectionGap),
         ],
         // TUN-only rows (stack, Linux capability hint): hidden in proxy mode
         // and on platforms without a TUN implementation.
@@ -847,7 +931,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
               ],
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: settingsSectionGap),
         ],
         // The sniffer applies to the tun and the local proxy inbounds alike,
         // so it stays visible in both modes.
@@ -863,7 +947,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: settingsSectionGap),
         SettingsSection(
           title: context.l10n.settingsSectionDns,
           children: <Widget>[
@@ -916,7 +1000,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: settingsSectionGap),
         SettingsTileGroup(
           children: <Widget>[
             SettingsSwitchTile(
@@ -929,7 +1013,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: settingsSectionGap),
         SettingsSection(
           title: context.l10n.settingsSectionConnection,
           children: <Widget>[
@@ -997,7 +1081,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: settingsSectionGap),
         SettingsSection(
           title: context.l10n.settingsSectionAppearance,
           children: <Widget>[
@@ -1030,7 +1114,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: settingsSectionGap),
         SettingsSection(
           title: context.l10n.settingsSectionAccent,
           children: <Widget>[
@@ -1067,7 +1151,7 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: settingsSectionGap),
         Text(
           context.l10n.settingsClashApiNote,
           style: textTheme.bodySmall?.copyWith(
@@ -1082,13 +1166,16 @@ class _GeneralSettingsPageState extends State<_GeneralSettingsPage> {
 /// Apps subpage: wraps the body-only [SettingsAppsTab] (formerly the Apps
 /// tab) in its own scaffold pushed from the settings menu. Only reachable on
 /// platforms with split tunneling (Android).
-class _AppsSettingsPage extends StatelessWidget {
-  const _AppsSettingsPage();
+class AppsSettingsPage extends StatelessWidget {
+  const AppsSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.settingsTabApps)),
+      appBar: AppBar(
+        leading: shellAppBarLeading(context),
+        title: Text(context.l10n.settingsTabApps),
+      ),
       body: const DesktopContent(child: SettingsAppsTab()),
     );
   }
@@ -1096,13 +1183,16 @@ class _AppsSettingsPage extends StatelessWidget {
 
 /// Routes subpage: wraps the body-only [SettingsRoutesTab] (formerly the
 /// Routes tab) in its own scaffold pushed from the settings menu.
-class _RoutesSettingsPage extends StatelessWidget {
-  const _RoutesSettingsPage();
+class RoutesSettingsPage extends StatelessWidget {
+  const RoutesSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.settingsTabRoutes)),
+      appBar: AppBar(
+        leading: shellAppBarLeading(context),
+        title: Text(context.l10n.settingsTabRoutes),
+      ),
       body: const DesktopContent(child: SettingsRoutesTab()),
     );
   }

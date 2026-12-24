@@ -15,7 +15,9 @@ import '../backend/routing_rule.dart';
 import '../backend/routing_rules_codec.dart';
 import '../controllers/settings_controller.dart';
 import '../theme.dart';
+import 'settings_section.dart';
 import 'settings_warp_card.dart';
+import 'shell_navigation.dart';
 
 /// The Routes tab of the settings page: the WARP exit card ([WarpSettingsCard])
 /// at the top, then the user routing rules (Exclave style), listed in
@@ -43,10 +45,15 @@ class _SettingsRoutesTabState extends State<SettingsRoutesTab> {
         .settings
         .routingRules;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        shellFloatingPanelClearance,
+      ),
       children: <Widget>[
         const WarpSettingsCard(),
-        const SizedBox(height: 24),
+        const SizedBox(height: settingsSectionGap),
         Text(
           context.l10n.settingsRoutesDescription,
           style: textTheme.bodySmall?.copyWith(

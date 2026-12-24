@@ -11,6 +11,8 @@ import '../controllers/connection_controller.dart';
 import '../controllers/logs_controller.dart';
 import '../theme.dart';
 import '../utils/format.dart';
+import 'desktop_content.dart';
+import 'shell_navigation.dart';
 
 /// Severity filters shown as chips; "All" plus every known entry type.
 const List<String> kLogLevelFilters = <String>[
@@ -166,6 +168,7 @@ class _LogsPageState extends State<LogsPage> {
     }
     return Scaffold(
       appBar: AppBar(
+        leading: shellAppBarLeading(context),
         title: Text(context.l10n.navLogs),
         actions: <Widget>[
           IconButton(
@@ -219,136 +222,148 @@ class _LogsPageState extends State<LogsPage> {
           ),
         ],
       ),
-      body: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: <Widget>[
-                  for (final String type in kLogLevelFilters)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(_filterChipLabel(type)),
-                        selected: _selectedTypes.contains(type),
-                        onSelected: (bool selected) =>
-                            _onChipSelected(selected, type),
+      body: DesktopContent(
+        child: Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: <Widget>[
+                    for (final String type in kLogLevelFilters)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          label: Text(_filterChipLabel(type)),
+                          selected: _selectedTypes.contains(type),
+                          onSelected: (bool selected) =>
+                              _onChipSelected(selected, type),
+                        ),
                       ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    streaming ? Icons.sensors : Icons.sensors_off,
+                    size: 16,
+                    color: streaming
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      logs.streamError == null
+                          ? (streaming
+                                ? context.l10n.logsStreaming
+                                : context.l10n.logsNotStreaming)
+                          : logs.streamError!,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: logs.streamError == null
+                            ? colorScheme.onSurfaceVariant
+                            : colorScheme.error,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  Text(
+                    context.l10n.logsEntriesCount(entries.length),
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  streaming ? Icons.sensors : Icons.sensors_off,
-                  size: 16,
-                  color: streaming
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    logs.streamError == null
-                        ? (streaming
-                              ? context.l10n.logsStreaming
-                              : context.l10n.logsNotStreaming)
-                        : logs.streamError!,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: logs.streamError == null
-                          ? colorScheme.onSurfaceVariant
-                          : colorScheme.error,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Text(
-                  context.l10n.logsEntriesCount(entries.length),
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(),
-          Expanded(
-            child: entries.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.article_outlined,
-                          size: 48,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(context.l10n.logsEmpty),
-                      ],
-                    ),
-                  )
-                : _selectionMode
-                ? SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                    child: SelectableText(
-                      _logText(entries),
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurface,
-                        fontFamily: 'monospace',
-                        height: 1.3,
+            const Divider(),
+            Expanded(
+              child: entries.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.article_outlined,
+                            size: 48,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(context.l10n.logsEmpty),
+                        ],
                       ),
-                    ),
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                    itemCount: entries.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final LogEntry entry = entries[index];
-                      return SelectableText.rich(
-                        TextSpan(
-                          children: <TextSpan>[
-                            TextSpan(
-                              text: '${formatTimestamp(entry.receivedAt)} ',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.outline,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            TextSpan(
-                              text: '[${entry.type}] ',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: _typeColor(context, entry.type),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            TextSpan(
-                              text: entry.payload,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurface,
-                                fontFamily: 'monospace',
-                                height: 1.3,
-                              ),
-                            ),
-                          ],
+                    )
+                  : _selectionMode
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        12,
+                        8,
+                        12,
+                        shellFloatingPanelClearance,
+                      ),
+                      child: SelectableText(
+                        _logText(entries),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurface,
+                          fontFamily: 'monospace',
+                          height: 1.3,
                         ),
-                        maxLines: 3,
-                        minLines: 1,
-                      );
-                    },
-                  ),
-          ),
-        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(
+                        12,
+                        8,
+                        12,
+                        shellFloatingPanelClearance,
+                      ),
+                      itemCount: entries.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        final LogEntry entry = entries[index];
+                        return SelectableText.rich(
+                          TextSpan(
+                            children: <TextSpan>[
+                              TextSpan(
+                                text: '${formatTimestamp(entry.receivedAt)} ',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.outline,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              TextSpan(
+                                text: '[${entry.type}] ',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: _typeColor(context, entry.type),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              TextSpan(
+                                text: entry.payload,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurface,
+                                  fontFamily: 'monospace',
+                                  height: 1.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                          maxLines: 3,
+                          minLines: 1,
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

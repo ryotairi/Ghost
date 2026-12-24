@@ -57,43 +57,51 @@ class DelayBadge extends StatelessWidget {
   /// Whether a measurement is currently in flight.
   final bool testing;
 
+  /// One compact, filled capsule shared by loading and measured states.
+  /// Kept deliberately small so it stays secondary to the row's title and
+  /// test button.
+  Widget _pill(ColorScheme colors, Color foreground, {required Widget child}) {
+    return Container(
+      constraints: const BoxConstraints(
+        minWidth: 44,
+        minHeight: 18,
+        maxHeight: 24,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          foreground.withValues(alpha: 0.14),
+          colors.surfaceContainerHigh,
+        ),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Center(widthFactor: 1, child: child),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final TextTheme textTheme = Theme.of(context).textTheme;
     if (testing) {
-      return SizedBox(
-        width: 44,
-        height: 20,
-        child: Center(
-          child: SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: colorScheme.primary,
-            ),
+      return _pill(
+        colorScheme,
+        colorScheme.primary,
+        child: SizedBox(
+          width: 12,
+          height: 12,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: colorScheme.primary,
           ),
         ),
       );
     }
     final DelayResult? result = this.result;
     if (result == null) {
-      // Not measured yet.
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: colorScheme.outlineVariant),
-        ),
-        child: Text(
-          '-',
-          style: TextStyle(
-            color: colorScheme.outline,
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+      // Not measured yet: take no visual space at all instead of drawing a
+      // placeholder capsule.
+      return const SizedBox.shrink();
     }
     final Color color;
     final String label;
@@ -110,22 +118,83 @@ class DelayBadge extends StatelessWidget {
       color = colorScheme.error;
       label = '${result.delayMs ?? 0} ms';
     }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
-      ),
+    return _pill(
+      colorScheme,
+      color,
       child: Text(
         label,
-        style: TextStyle(
+        maxLines: 1,
+        style: textTheme.labelSmall?.copyWith(
           color: color,
-          fontSize: 11,
           fontWeight: FontWeight.w600,
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
         ),
       ),
     );
   }
+}
+
+/// Public id of the synthetic group collecting ordinary (non-subscription)
+/// profiles. Subscription groups use their [Profile.id].
+const String serverSelectionUngroupedId = 'ungrouped';
+
+/// One selectable grouping of the dashboard server picker: either a single
+/// subscription profile or the synthetic Ungrouped group with every ordinary
+/// profile. [servers] is the flattened list used for counts/test-all; rows
+/// are still rendered per owning profile so selection can persist correctly.
+class ServerGroup {
+  const ServerGroup({
+    required this.id,
+    required this.profiles,
+    required this.servers,
+    required this.isSubscription,
+  });
+
+  final String id;
+  final List<Profile> profiles;
+  final List<ProfileServer> servers;
+  final bool isSubscription;
+
+  Profile get profile => profiles.first;
+}
+
+/// Groups saved profiles exactly like the server picker: one group per remote
+/// subscription (in provider order) followed by one Ungrouped group. Profiles
+/// whose config offers no concrete servers are omitted.
+List<ServerGroup> serverGroupsFromProfiles(List<Profile> profiles) {
+  final List<ServerGroup> subscriptions = <ServerGroup>[];
+  final List<Profile> ordinaryProfiles = <Profile>[];
+  final List<ProfileServer> ordinaryServers = <ProfileServer>[];
+  for (final Profile profile in profiles) {
+    final List<ProfileServer> servers = serversFromConfigCached(
+      profile.rawConfig,
+    );
+    if (servers.isEmpty) continue;
+    if ((profile.remoteUrl ?? '').isNotEmpty) {
+      subscriptions.add(
+        ServerGroup(
+          id: profile.id,
+          profiles: <Profile>[profile],
+          servers: servers,
+          isSubscription: true,
+        ),
+      );
+    } else {
+      ordinaryProfiles.add(profile);
+      ordinaryServers.addAll(servers);
+    }
+  }
+  if (ordinaryProfiles.isNotEmpty) {
+    subscriptions.add(
+      ServerGroup(
+        id: serverSelectionUngroupedId,
+        profiles: ordinaryProfiles,
+        servers: ordinaryServers,
+        isSubscription: false,
+      ),
+    );
+  }
+  return subscriptions;
 }
 
 /// One saved profile together with the concrete servers its config offers
@@ -141,11 +210,15 @@ class _ProfileServers {
 /// The entry's effective pick: the stored selection when it still resolves
 /// to an offered server, otherwise the first offered server.
 String _effectiveTagOf(_ProfileServers entry) {
-  return entry.servers.any(
-        (ProfileServer server) => server.tag == entry.profile.selectedServer,
+  return _effectiveTag(entry.profile, entry.servers);
+}
+
+String _effectiveTag(Profile profile, List<ProfileServer> servers) {
+  return servers.any(
+        (ProfileServer server) => server.tag == profile.selectedServer,
       )
-      ? entry.profile.selectedServer
-      : entry.servers.first.tag;
+      ? profile.selectedServer
+      : servers.first.tag;
 }
 
 /// Offline server picker: shown on the Groups page while the tunnel is down
@@ -248,6 +321,61 @@ class ServerSelectionView extends StatelessWidget {
   }
 }
 
+/// Horizontal MD3 filter chips selecting which [ServerGroup] the dashboard
+/// server list shows. Each chip is one subscription, plus Ungrouped for the
+/// ordinary profiles.
+class ServerSelectionChips extends StatelessWidget {
+  const ServerSelectionChips({
+    super.key,
+    required this.groups,
+    required this.selectedGroupId,
+    required this.onSelected,
+  });
+
+  final List<ServerGroup> groups;
+  final String? selectedGroupId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    if (groups.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return SizedBox(
+      height: 48,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.zero,
+        itemCount: groups.length,
+        separatorBuilder: (BuildContext context, int index) =>
+            const SizedBox(width: 8),
+        itemBuilder: (BuildContext context, int index) {
+          final ServerGroup group = groups[index];
+          final bool selected = group.id == selectedGroupId;
+          return Center(
+            child: FilterChip(
+              key: ValueKey<String>(
+                group.isSubscription
+                    ? 'server-selection-subscription-${group.id}'
+                    : 'server-selection-ungrouped',
+              ),
+              selected: selected,
+              showCheckmark: false,
+              shape: const StadiumBorder(),
+              label: Text(
+                group.isSubscription
+                    ? group.profile.name
+                    : context.l10n.serverSelectionUngrouped,
+              ),
+              onSelected: (bool _) => onSelected(group.id),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Sliver form of the server picker. Group headers and every expanded server
 /// row are siblings in ONE lazy [SliverList], so a large subscription shares
 /// the page's scroll position instead of opening a scrollable 400 px window
@@ -257,6 +385,8 @@ class ServerSelectionSliver extends StatefulWidget {
   const ServerSelectionSliver({
     super.key,
     this.embedded = false,
+    this.flatMode = false,
+    this.selectedGroupId,
     this.onServerSelected,
     this.delayResults = const <String, DelayResult>{},
     this.testingDelays = const <String>{},
@@ -266,6 +396,17 @@ class ServerSelectionSliver extends StatefulWidget {
   });
 
   final bool embedded;
+
+  /// Dashboard tabs mode: no expanding group cards. The caller puts
+  /// [ServerSelectionChips] above this sliver and passes the chosen
+  /// [selectedGroupId]; this sliver then renders one group's toolbar and
+  /// server rows as a single MD3 list.
+  final bool flatMode;
+
+  /// Group chosen by [flatMode]'s chips (a profile id or
+  /// [serverSelectionUngroupedId]); ignored when [flatMode] is false.
+  final String? selectedGroupId;
+
   final ServerSelectionCallback? onServerSelected;
   final Map<String, DelayResult> delayResults;
   final Set<String> testingDelays;
@@ -278,7 +419,7 @@ class ServerSelectionSliver extends StatefulWidget {
 }
 
 class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
-  static const String _ungroupedKey = 'ungrouped';
+  static const String _ungroupedKey = serverSelectionUngroupedId;
   final Set<String> _expanded = <String>{};
 
   /// View-only sort mode per subscription profile id; absent means
@@ -304,6 +445,12 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
   Widget build(BuildContext context) {
     final ProfilesController controller = context.watch<ProfilesController>();
     final String? activeProfileId = controller.activeProfileId;
+    final List<ServerGroup> groups = serverGroupsFromProfiles(
+      controller.profiles,
+    );
+    if (widget.flatMode) {
+      return _buildFlatPicker(context, controller, groups);
+    }
     final List<_ProfileServers> subscriptions = <_ProfileServers>[];
     final List<_ProfileServers> ordinary = <_ProfileServers>[];
     for (final Profile profile in controller.profiles) {
@@ -478,6 +625,276 @@ class _ServerSelectionSliverState extends State<ServerSelectionSliver> {
       itemBuilder: (BuildContext context, int index) => items[index](context),
     );
   }
+
+  /// Flat tabs mode used by the Dashboard: one compact toolbar plus the
+  /// chosen group's rows as one contiguous MD3 list (first/last rows own the
+  /// outer rounding, inner rows are divided by a hairline).
+  Widget _buildFlatPicker(
+    BuildContext context,
+    ProfilesController controller,
+    List<ServerGroup> groups,
+  ) {
+    if (groups.isEmpty) {
+      return const SliverToBoxAdapter(child: _EmptyServersView());
+    }
+    final String? activeProfileId = controller.activeProfileId;
+    final String selectedId = widget.selectedGroupId ?? '';
+    ServerGroup? selectedGroup;
+    for (final ServerGroup group in groups) {
+      if (group.id == selectedId) {
+        selectedGroup = group;
+        break;
+      }
+    }
+    final ServerGroup group = selectedGroup ?? groups.first;
+    final bool active = group.profiles.any(
+      (Profile profile) => profile.id == activeProfileId,
+    );
+    final ServerSortMode sortMode =
+        _sortModes[group.id] ?? ServerSortMode.origin;
+    final List<WidgetBuilder> rows = <WidgetBuilder>[];
+
+    String effectiveLabel;
+    if (group.isSubscription) {
+      final Profile profile = group.profile;
+      final String effectiveTag = _effectiveTag(profile, group.servers);
+      effectiveLabel = serverDisplayTag(effectiveTag);
+      final List<ProfileServer> sorted = sortProfileServers(
+        group.servers,
+        sortMode,
+        widget.delayResults,
+      );
+      for (int i = 0; i < sorted.length; i++) {
+        final ProfileServer server = sorted[i];
+        final bool selected = active && server.tag == effectiveTag;
+        rows.add(
+          (BuildContext context) => _FlatServerRow(
+            margin: EdgeInsets.zero,
+            first: i == 0,
+            last: i == sorted.length - 1,
+            child: _ServerTile(
+              profile: profile,
+              server: server,
+              selected: selected,
+              subtitle: server.type,
+              onServerSelected: widget.onServerSelected,
+              onServerDelayTest: active ? widget.onServerDelayTest : null,
+              delayResults: widget.delayResults,
+              testingDelays: widget.testingDelays,
+            ),
+          ),
+        );
+      }
+    } else {
+      final List<({Profile profile, ProfileServer server, String effectiveTag})>
+      servers =
+          <({Profile profile, ProfileServer server, String effectiveTag})>[];
+      for (final Profile profile in group.profiles) {
+        final List<ProfileServer> profileServers = serversFromConfigCached(
+          profile.rawConfig,
+        );
+        final String effectiveTag = _effectiveTag(profile, profileServers);
+        for (final ProfileServer server in profileServers) {
+          servers.add((
+            profile: profile,
+            server: server,
+            effectiveTag: effectiveTag,
+          ));
+        }
+      }
+      Profile? activeOrdinary;
+      for (final Profile profile in group.profiles) {
+        if (profile.id == activeProfileId) {
+          activeOrdinary = profile;
+          break;
+        }
+      }
+      effectiveLabel = activeOrdinary == null
+          ? context.l10n.groupsNothingSelected
+          : serverDisplayTag(
+              _effectiveTag(
+                activeOrdinary,
+                serversFromConfigCached(activeOrdinary.rawConfig),
+              ),
+            );
+      for (int i = 0; i < servers.length; i++) {
+        final ({Profile profile, ProfileServer server, String effectiveTag})
+        entry = servers[i];
+        final bool rowActive = entry.profile.id == activeProfileId;
+        rows.add(
+          (BuildContext context) => _FlatServerRow(
+            margin: EdgeInsets.zero,
+            first: i == 0,
+            last: i == servers.length - 1,
+            child: _ServerTile(
+              profile: entry.profile,
+              server: entry.server,
+              selected: rowActive && entry.server.tag == entry.effectiveTag,
+              subtitle: '${entry.server.type} - ${entry.profile.name}',
+              onServerSelected: widget.onServerSelected,
+              onServerDelayTest: rowActive ? widget.onServerDelayTest : null,
+              delayResults: widget.delayResults,
+              testingDelays: widget.testingDelays,
+            ),
+          ),
+        );
+      }
+    }
+
+    final String title = group.isSubscription
+        ? group.profile.name
+        : context.l10n.serverSelectionUngrouped;
+    final Widget toolbar = _FlatGroupToolbar(
+      title: title,
+      subtitle: context.l10n.serverSelectionGroupSubtitle(
+        effectiveLabel,
+        group.servers.length,
+      ),
+      updateKey: group.isSubscription
+          ? ValueKey<String>('subscription-update-${group.id}')
+          : null,
+      onUpdate: group.isSubscription && widget.onSubscriptionUpdate != null
+          ? () => widget.onSubscriptionUpdate!(group.profile)
+          : null,
+      sortKey: group.isSubscription
+          ? ValueKey<String>('subscription-sort-${group.id}')
+          : null,
+      sortMode: group.isSubscription ? sortMode : null,
+      onSortChanged: group.isSubscription
+          ? (ServerSortMode mode) => _setSortMode(group.id, mode)
+          : null,
+      testAllKey: group.isSubscription
+          ? ValueKey<String>('subscription-delay-all-${group.id}')
+          : null,
+      onTestAll:
+          active &&
+              group.isSubscription &&
+              widget.onSubscriptionDelayTest != null
+          ? () => widget.onSubscriptionDelayTest!(group.profile, group.servers)
+          : null,
+      testingAll:
+          active &&
+          group.servers.any(
+            (ProfileServer server) => widget.testingDelays.contains(server.tag),
+          ),
+    );
+
+    return SliverMainAxisGroup(
+      slivers: <Widget>[
+        SliverToBoxAdapter(child: toolbar),
+        SliverList.builder(
+          itemCount: rows.length,
+          itemBuilder: (BuildContext context, int index) =>
+              rows[index](context),
+        ),
+      ],
+    );
+  }
+}
+
+/// Compact MD3 toolbar above a flat server group: group name and selected
+/// server summary on the left, update/sort/test-all actions on the right.
+class _FlatGroupToolbar extends StatelessWidget {
+  const _FlatGroupToolbar({
+    required this.title,
+    required this.subtitle,
+    required this.updateKey,
+    required this.onUpdate,
+    required this.sortKey,
+    required this.sortMode,
+    required this.onSortChanged,
+    required this.testAllKey,
+    required this.onTestAll,
+    required this.testingAll,
+  });
+
+  final String title;
+  final String subtitle;
+  final Key? updateKey;
+  final VoidCallback? onUpdate;
+  final Key? sortKey;
+  final ServerSortMode? sortMode;
+  final ValueChanged<ServerSortMode>? onSortChanged;
+  final Key? testAllKey;
+  final VoidCallback? onTestAll;
+  final bool testingAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onUpdate != null)
+            IconButton(
+              key: updateKey,
+              tooltip: context.l10n.profilesUpdateSubscription,
+              icon: const Icon(Icons.sync),
+              onPressed: onUpdate,
+            ),
+          if (sortMode != null && onSortChanged != null)
+            PopupMenuButton<ServerSortMode>(
+              key: sortKey,
+              tooltip: context.l10n.serverSortTooltip,
+              icon: const Icon(Icons.sort),
+              initialValue: sortMode,
+              onSelected: onSortChanged,
+              itemBuilder: (BuildContext menuContext) =>
+                  <PopupMenuEntry<ServerSortMode>>[
+                    CheckedPopupMenuItem<ServerSortMode>(
+                      value: ServerSortMode.origin,
+                      checked: sortMode == ServerSortMode.origin,
+                      child: Text(menuContext.l10n.serverSortOrigin),
+                    ),
+                    CheckedPopupMenuItem<ServerSortMode>(
+                      value: ServerSortMode.ping,
+                      checked: sortMode == ServerSortMode.ping,
+                      child: Text(menuContext.l10n.serverSortPing),
+                    ),
+                    CheckedPopupMenuItem<ServerSortMode>(
+                      value: ServerSortMode.name,
+                      checked: sortMode == ServerSortMode.name,
+                      child: Text(menuContext.l10n.serverSortName),
+                    ),
+                  ],
+            ),
+          if (onTestAll != null)
+            IconButton(
+              key: testAllKey,
+              tooltip: context.l10n.groupsTestAllTooltip,
+              icon: const Icon(Icons.speed_outlined),
+              onPressed: testingAll ? null : onTestAll,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _FlatGroupHeader extends StatelessWidget {
@@ -544,14 +961,8 @@ class _FlatGroupHeader extends StatelessWidget {
       color: active
           ? colors.primaryContainer.withValues(alpha: 0.35)
           : colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
+      shape: const RoundedRectangleBorder(
         borderRadius: GhostShape.mediumRadius,
-        side: active
-            ? BorderSide(
-                color: colors.primary.withValues(alpha: 0.6),
-                width: 1.5,
-              )
-            : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
@@ -631,27 +1042,61 @@ class _FlatGroupHeader extends StatelessWidget {
 }
 
 class _FlatServerRow extends StatelessWidget {
-  const _FlatServerRow({required this.margin, required this.child});
+  const _FlatServerRow({
+    required this.margin,
+    required this.child,
+    this.first = true,
+    this.last = true,
+  });
+
   final EdgeInsets margin;
   final Widget child;
 
+  /// Flat mode renders one contiguous MD3 list: only the first and last rows
+  /// carry the outer corner radius, and inner rows are separated by a
+  /// hairline instead of a gap.
+  final bool first;
+  final bool last;
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      // Server rows and subscription headers use exactly the same outer
-      // spacing, so an expanded group keeps one consistent vertical rhythm.
-      margin: margin,
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final BorderRadius radius = BorderRadius.vertical(
+      top: Radius.circular(first ? GhostShape.group : 0),
+      bottom: Radius.circular(last ? GhostShape.group : 0),
+    );
+    return Padding(
+      padding: margin,
+      child: Material(
+        // Unselected rows keep the grouped card surface. A selected row is its
+        // own rounded highlight, so the surface behind its corners must be the
+        // page background instead of the unselected row colour.
+        color: _selectedServerRow(child)
+            ? theme.scaffoldBackgroundColor
+            : colors.surfaceContainerLow,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (!first)
+              Divider(
+                height: 2,
+                thickness: 2,
+                color: theme.scaffoldBackgroundColor,
+              ),
+            child,
+          ],
+        ),
       ),
-      // Let the selected tile paint through the complete card while keeping
-      // that paint clipped to the shared rounded outline.
-      clipBehavior: Clip.antiAlias,
-      child: child,
     );
   }
+}
+
+/// Whether [child] is a server tile whose profile/server is the selected one.
+bool _selectedServerRow(Widget child) {
+  return child is _ServerTile && child.selected;
 }
 
 /// Small rounded, tinted badge for a group card's leading icon: a subtle
@@ -681,19 +1126,21 @@ Widget _groupLeadingBadge(
   );
 }
 
-/// One selectable server row: check/circle leading icon (a server counts as
-/// selected only when its profile is ACTIVE and the tag matches its
-/// profile's effective pick), the clean display tag ([serverDisplayTag],
-/// marker and Base64 description payload stripped) as the title, and an
-/// onTap that either invokes the supplied [onServerSelected] handler (which
-/// then owns persistence) or, by default, persists the pick through
-/// [ProfilesController.selectServer] - which also makes the row's profile
-/// active for the next launch. Unawaited in both cases: persistence
-/// completes via the controllers' notifications.
+/// One selectable server row: (a server counts as selected only when its
+/// profile is ACTIVE and the tag matches its profile's effective pick),
+/// the clean display tag ([serverDisplayTag], marker and Base64 description
+/// payload stripped) as the title, and an onTap that either invokes the
+/// supplied [onServerSelected] handler (which then owns persistence) or, by
+/// default, persists the pick through [ProfilesController.selectServer] -
+/// which also makes the row's profile active for the next launch. Unawaited
+/// in both cases: persistence completes via the controllers' notifications.
 ///
-/// The subtitle row places the decoded description
-/// ([serverDescriptionOf]) left and the protocol/pick label right; with no
-/// description the label is still flush right. Both halves render
+/// Selection is conveyed by the tonal row background and weight only; the
+/// compact list intentionally carries no leading check/circle glyph.
+///
+/// The subtitle carries only the decoded description
+/// ([serverDescriptionOf]); the protocol/pick label lives in the trailing
+/// row, vertically centered with the delay badge and ping button. Both render
 /// DISPLAY-ONLY strings: everything functional keys on the raw [ProfileServer.tag].
 class _ServerTile extends StatelessWidget {
   const _ServerTile({
@@ -744,16 +1191,13 @@ class _ServerTile extends StatelessWidget {
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      shape: const RoundedRectangleBorder(
-        borderRadius: GhostShape.mediumRadius,
-      ),
+      // The selected server gets its own rounded highlight matching the
+      // outer list corners; unselected rows stay flat.
+      shape: selected
+          ? const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius)
+          : const RoundedRectangleBorder(),
       selected: selected,
       selectedTileColor: colorScheme.primaryContainer.withValues(alpha: 0.45),
-      leading: Icon(
-        selected ? Icons.check_circle : Icons.circle_outlined,
-        color: selected ? colorScheme.primary : colorScheme.outline,
-        size: 22,
-      ),
       title: Text(
         serverDisplayTag(server.tag),
         overflow: TextOverflow.ellipsis,
@@ -761,61 +1205,55 @@ class _ServerTile extends StatelessWidget {
           fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
-      subtitle: Row(
-        children: <Widget>[
-          if (description == null)
-            // No description: an expanded empty gap keeps the protocol
-            // subtitle flush right even on its own.
-            const Spacer()
-          else ...<Widget>[
-            Expanded(
-              child: Text(
-                description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+      subtitle: description == null
+          ? null
+          : Text(
+              description,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: 8),
-          ],
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+      // Trailing row: the protocol/type sits on the same vertical center line
+      // as the delay badge and the ping button. Without a delay callback it is
+      // still right-aligned as the row's only trailing label.
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 112),
+            child: Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
+          if (delayTest != null) ...<Widget>[
+            const SizedBox(width: 8),
+            DelayBadge(
+              result: delayResults[server.tag],
+              testing: testingDelays.contains(server.tag),
+            ),
+            IconButton(
+              key: ValueKey<String>('server-delay-${profile.id}-${server.tag}'),
+              tooltip: context.l10n.groupsTestDelayTooltip,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              icon: const Icon(Icons.network_check, size: 18),
+              color: colorScheme.onSurfaceVariant,
+              // Disabled while this row's own test is in flight.
+              onPressed: testingDelays.contains(server.tag)
+                  ? null
+                  : () => unawaited(delayTest(profile, server)),
+            ),
+          ],
         ],
       ),
-      // Trailing delay controls only when this row is allowed to test:
-      // the badge plus the network_check button, mirroring the Groups
-      // page's per-member row.
-      trailing: delayTest == null
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                DelayBadge(
-                  result: delayResults[server.tag],
-                  testing: testingDelays.contains(server.tag),
-                ),
-                IconButton(
-                  key: ValueKey<String>(
-                    'server-delay-${profile.id}-${server.tag}',
-                  ),
-                  tooltip: context.l10n.groupsTestDelayTooltip,
-                  icon: const Icon(Icons.network_check, size: 20),
-                  color: colorScheme.onSurfaceVariant,
-                  // Disabled while this row's own test is in flight.
-                  onPressed: testingDelays.contains(server.tag)
-                      ? null
-                      : () => unawaited(delayTest(profile, server)),
-                ),
-              ],
-            ),
       onTap: () {
         // With a supplied callback, that callback owns persistence (and any
         // connected-time handling); otherwise the default store write

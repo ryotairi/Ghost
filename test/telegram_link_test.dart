@@ -177,6 +177,10 @@ void main() {
   testWidgets('first launch shows the Telegram invitation once', (
     WidgetTester tester,
   ) async {
+    // A wide window pins the drawer (and its Telegram link); the default
+    // 800x600 test window is below the responsive drawer breakpoint.
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     // First launch over empty prefs: the invitation dialog comes up.
     await tester.pumpWidget(
       MultiProvider(
@@ -191,7 +195,9 @@ void main() {
       find.text('Join our Telegram channel for updates, tips and help.'),
       findsOneWidget,
     );
+    // The drawer uses a plain text link, not a send glyph as a Telegram logo.
     expect(find.byIcon(Icons.send_outlined), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Telegram channel'), findsOneWidget);
     expect(find.text('Not now'), findsOneWidget);
     expect(find.text('Open Telegram'), findsOneWidget);
 

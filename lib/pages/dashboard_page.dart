@@ -22,12 +22,14 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../utils/l10n.dart';
 import 'profiles_page.dart';
+import 'desktop_content.dart';
 import 'server_selection_view.dart';
+import 'shell_navigation.dart';
 
-/// Unified compact Dashboard: hero connect button with live status, the
-/// statistics panel hidden behind a Statistics toggle, and the offline
-/// server picker ([ServerSelectionView], embedded) below a profiles section
-/// header; while the tunnel is live, the ACTIVE profile's picker rows
+/// Dashboard: optional subscription details and expandable statistics sit
+/// above the profiles section and its offline picker ([ServerSelectionView],
+/// embedded). [ConnectionPanel] owns only the VPN action and connection state.
+/// While the tunnel is live, the ACTIVE profile's picker rows
 /// additionally carry per-server delay controls (GroupsPage-style badge +
 /// network_check button, results dropped whenever the active profile or the
 /// [ClashApiClient] instance changes). Profile/server management (add,
@@ -47,6 +49,7 @@ class DashboardPage extends StatefulWidget {
     super.key,
     this.urlOpener = defaultUrlOpener,
     this.connectionProbe = probeCurrentConnection,
+    this.showConnectionPanel = true,
   });
 
   /// Opens the active subscription's portal/support links through the
@@ -56,16 +59,20 @@ class DashboardPage extends StatefulWidget {
   /// Public egress lookup; injectable so widget tests never use the network.
   final ConnectionProbe connectionProbe;
 
+  /// Whether this page owns its floating VPN panel. The app shell disables
+  /// this copy and installs one shared panel above every destination instead.
+  final bool showConnectionPanel;
+
   @override
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  /// Statistics are collapsed to keep the dashboard compact; the toggle
-  /// reveals the single small stats panel.
   bool _showStats = false;
-  bool _probingConnection = false;
-  ConnectionProbeResult? _connectionProbeResult;
+
+  /// Chip-selected server group; null means "follow the active profile, then
+  /// the first group". A profile id or [serverSelectionUngroupedId].
+  String? _selectedGroupId;
 
   /// Probe URL for the per-server delay tests (same as the Groups page's).
   static const String _delayTestUrl = 'https://www.gstatic.com/generate_204';
@@ -76,44 +83,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
   /// Tags with a measurement currently in flight.
   final Set<String> _testing = <String>{};
-
-  Future<void> _probeConnection(LocalInbound inbound) async {
-    if (_probingConnection) return;
-    setState(() => _probingConnection = true);
-    try {
-      final ConnectionProbeResult result = await widget.connectionProbe(
-        inbound,
-      );
-      if (!mounted) return;
-      setState(() {
-        _connectionProbeResult = result;
-        _probingConnection = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _probingConnection = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.dashboardConnectionCheckFailed('$error')),
-        ),
-      );
-    }
-  }
-
-  /// Label of the connection-check button: the localized call to action
-  /// before the first probe, then the observed public egress. When the
-  /// winning probe provider supplies a country, the localized
-  /// `ip - country` pair renders; an IP-only provider (empty country)
-  /// renders the bare IP with no separator and no country part.
-  String _connectionProbeLabel(ConnectionProbeResult? result) {
-    if (result == null) {
-      return context.l10n.dashboardCheckConnection;
-    }
-    if (result.country.isEmpty) {
-      return result.ip;
-    }
-    return context.l10n.dashboardConnectionResult(result.ip, result.country);
-  }
 
   /// Profile id the cached delay results were measured under: part one of
   /// the cache key watched in [build].
@@ -335,28 +304,56 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _toggleStats() {
-    setState(() {
-      _showStats = !_showStats;
-    });
+    setState(() => _showStats = !_showStats);
+  }
+
+  /// Keeps a valid chip selection: the explicitly picked group, else the
+  /// active profile's group, else the first available group.
+  String? _resolveSelectedGroupId(
+    List<ServerGroup> groups,
+    String? activeProfileId,
+  ) {
+    final String? selected = _selectedGroupId;
+    if (selected != null &&
+        groups.any((ServerGroup group) => group.id == selected)) {
+      return selected;
+    }
+    if (activeProfileId != null &&
+        groups.any((ServerGroup group) => group.id == activeProfileId)) {
+      return activeProfileId;
+    }
+    return groups.isEmpty ? null : groups.first.id;
   }
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme textTheme = Theme.of(context).textTheme;
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final ProfilesController profilesController = context
+        .watch<ProfilesController>();
     final ConnectionController controller = context
         .watch<ConnectionController>();
-    final ConnectionStatus status = controller.status;
-    final LocalInbound? probeInbound = connectionProbeInbound(
-      context.watch<SettingsController>().settings.localInbounds,
+    final String? activeProfileId = profilesController.activeProfileId;
+    final List<ServerGroup> groups = serverGroupsFromProfiles(
+      profilesController.profiles,
     );
-    final String? activeProfileId = context
-        .watch<ProfilesController>()
-        .activeProfileId;
-    // The public-egress probe is a native Android method channel; other
-    // platforms hide the button instead of failing on a missing plugin.
-    final bool supportsConnectionProbe =
-        PlatformCapabilities.current.supportsConnectionProbe;
+    final String? selectedGroupId = _resolveSelectedGroupId(
+      groups,
+      activeProfileId,
+    );
+    Profile? selectedProfile;
+    if (selectedGroupId != null &&
+        selectedGroupId != serverSelectionUngroupedId) {
+      for (final Profile profile in profilesController.profiles) {
+        if (profile.id == selectedGroupId) {
+          selectedProfile = profile;
+          break;
+        }
+      }
+    }
+    // Configs without selectable servers still have an active profile whose
+    // subscription card must remain visible even though it has no group chip.
+    if (selectedProfile == null && groups.isEmpty) {
+      selectedProfile = profilesController.activeProfile;
+    }
 
     // Profile or engine changed: the cached delay results belong to another
     // profile's tags or came through the previous tunnel's client - drop
@@ -371,13 +368,15 @@ class _DashboardPageState extends State<DashboardPage> {
     }
 
     return Scaffold(
+      extendBody: widget.showConnectionPanel,
       appBar: AppBar(
+        leading: shellAppBarLeading(context),
         // Product name in the page header; the navigation destination keeps
         // its localized Dashboard/Обзор label.
         title: const Text('Ghost'),
         // Match the 16dp content inset below. Without this the last action's
-        // 48dp tap target reaches the window edge while the Profiles edit
-        // action stops 16dp earlier, making the two rows visibly misaligned.
+        // 48dp tap target reaches the window edge while page content stops
+        // 16dp earlier, making the two rows visibly misaligned.
         actionsPadding: const EdgeInsets.only(right: 16),
         actions: <Widget>[
           IconButton(
@@ -390,272 +389,441 @@ class _DashboardPageState extends State<DashboardPage> {
             icon: const Icon(Icons.add),
             onPressed: () => showAddProfileDialog(context),
           ),
+          IconButton(
+            onPressed: _pushProfiles,
+            tooltip: context.l10n.dashboardManageProfiles,
+            icon: const Icon(Icons.edit_outlined),
+          ),
         ],
       ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () async {
-            // Refreshing here simply repaints the uptime readout; traffic
-            // rates arrive through the stream and totals through the poll.
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          },
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(
-              parent: BouncingScrollPhysics(),
-            ),
-            slivers: <Widget>[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                sliver: SliverList.list(
-                  children: <Widget>[
-                    Center(child: HeroConnectButton(status: status)),
-                    const SizedBox(height: 12),
-                    Center(
-                      child: Text(
-                        switch (status) {
-                          ConnectionStatus.disconnected =>
-                            context.l10n.dashboardStatusDisconnected,
-                          ConnectionStatus.connecting =>
-                            context.l10n.dashboardStatusConnecting,
-                          ConnectionStatus.connected =>
-                            context.l10n.dashboardStatusConnected,
-                        },
-                        style: textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+      body: DesktopContent(
+        child: SafeArea(
+          // The floating panel owns bottom inset handling. Applying SafeArea
+          // here too would cancel Scaffold.extendBody and make the dock look
+          // attached.
+          bottom: false,
+          child: RefreshIndicator(
+            onRefresh: () async {
+              // Keep the server list pull-to-refresh gesture; live connection
+              // values themselves arrive through the shared panel's controller.
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              slivers: <Widget>[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: ServerSelectionChips(
+                      groups: groups,
+                      selectedGroupId: selectedGroupId,
+                      onSelected: (String id) {
+                        setState(() => _selectedGroupId = id);
+                      },
                     ),
-                    const SizedBox(height: 6),
-                    Center(child: _StatusUptimeText(controller: controller)),
-                    if (controller.client != null &&
-                        probeInbound != null &&
-                        supportsConnectionProbe) ...<Widget>[
-                      const SizedBox(height: 4),
-                      Center(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          child: _probingConnection
-                              ? const SizedBox(
-                                  key: ValueKey<String>(
-                                    'connection-probe-busy',
-                                  ),
-                                  width: 180,
-                                  child: LinearProgressIndicator(minHeight: 3),
-                                )
-                              : TextButton.icon(
-                                  key: const ValueKey<String>(
-                                    'connection-probe-button',
-                                  ),
-                                  // A live Clash client is the authoritative
-                                  // sign that requests can traverse the active
-                                  // tunnel (and is also what connected-time
-                                  // delay controls use).
-                                  onPressed: () =>
-                                      _probeConnection(probeInbound),
-                                  icon: const Icon(
-                                    Icons.signal_cellular_alt_outlined,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    _connectionProbeLabel(
-                                      _connectionProbeResult,
-                                    ),
-                                  ),
-                                ),
-                        ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverList.list(
+                    children: <Widget>[
+                      _ActiveSubscriptionCard(
+                        urlOpener: widget.urlOpener,
+                        profile: selectedProfile,
                       ),
-                    ],
-                    if (controller.error != null) ...<Widget>[
+                      _StatsToggleCard(
+                        expanded: _showStats,
+                        onTap: _toggleStats,
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 250),
+                        curve: Easing.emphasizedDecelerate,
+                        alignment: Alignment.topCenter,
+                        child: _showStats
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: _StatsPanel(controller: controller),
+                              )
+                            : const SizedBox(width: double.infinity),
+                      ),
                       const SizedBox(height: 12),
-                      _ErrorCard(message: controller.error!),
                     ],
-                    const SizedBox(height: 12),
-                    _StatsToggleCard(expanded: _showStats, onTap: _toggleStats),
-                    // The panel is built ONLY while expanded (the collapsed child
-                    // is an empty box), so its texts stay out of the tree until
-                    // the toggle is tapped; the size animation is short and the
-                    // collapsed state settles back to zero height.
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topCenter,
-                      child: _showStats
-                          ? Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: _StatsPanel(controller: controller),
-                            )
-                          : const SizedBox(width: double.infinity),
-                    ),
-                    const SizedBox(height: 12),
-                    _ActiveSubscriptionCard(urlOpener: widget.urlOpener),
-                    const SizedBox(height: 12),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: <Widget>[
-                        // Expanded: the section title flexes away before the
-                        // compact edit action can overflow. Styled like the
-                        // settings section headers (secondary, semibold).
-                        Expanded(
-                          child: Text(
-                            context.l10n.navProfiles,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.titleSmall?.copyWith(
-                              color: colorScheme.secondary,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: _pushProfiles,
-                          tooltip: context.l10n.dashboardManageProfiles,
-                          icon: const Icon(Icons.edit_outlined),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: ServerSelectionSliver(
-                  embedded: true,
-                  onServerSelected: _selectServer,
-                  delayResults: _delays,
-                  testingDelays: _testing,
-                  // The per-server ping controls exist only while the engine
-                  // is live; the view further confines them to the active
-                  // profile's rows.
-                  onServerDelayTest: controller.client == null
-                      ? null
-                      : _testServerDelay,
-                  onSubscriptionDelayTest: controller.client == null
-                      ? null
-                      : _testSubscriptionDelays,
-                  // The per-subscription sync button: every subscription
-                  // group header opens the shared direct/whitelist update
-                  // choice flow.
-                  onSubscriptionUpdate: _updateSubscriptionProfile,
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: ServerSelectionSliver(
+                    embedded: true,
+                    flatMode: true,
+                    selectedGroupId: selectedGroupId,
+                    onServerSelected: _selectServer,
+                    delayResults: _delays,
+                    testingDelays: _testing,
+                    // The per-server ping controls exist only while the engine
+                    // is live; the view further confines them to the active
+                    // profile's rows.
+                    onServerDelayTest: controller.client == null
+                        ? null
+                        : _testServerDelay,
+                    onSubscriptionDelayTest: controller.client == null
+                        ? null
+                        : _testSubscriptionDelays,
+                    // The per-subscription sync button opens the shared
+                    // direct/whitelist update choice flow.
+                    onSubscriptionUpdate: _updateSubscriptionProfile,
+                  ),
                 ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 32)),
-            ],
+                const SliverToBoxAdapter(
+                  child: SizedBox(
+                    key: ValueKey<String>('dashboard-connection-clearance'),
+                    height: ConnectionPanel.listBottomClearance,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+      bottomNavigationBar: widget.showConnectionPanel
+          ? ConnectionPanel(connectionProbe: widget.connectionProbe)
+          : null,
     );
   }
 }
 
-/// The big circular icon-only connect button: a power-button glyph sized to
-/// dominate the circle (no text label), with a subtle static halo ring while
-/// connecting and while connected. The Tooltip carries the localized action
-/// label for all three states - the only affordance left, and the
-/// screen-reader name for the button.
-class HeroConnectButton extends StatelessWidget {
-  const HeroConnectButton({super.key, required this.status});
+/// Floating Material 3 connection dock shared by every shell destination.
+///
+/// The compact row always exposes the connection state and the VPN action.
+/// The public-egress check and errors live here too. Subscription metadata and
+/// statistics stay at the top of the Dashboard, above Profiles.
+class ConnectionPanel extends StatefulWidget {
+  const ConnectionPanel({
+    super.key,
+    this.connectionProbe = probeCurrentConnection,
+  });
 
-  final ConnectionStatus status;
+  /// Bottom space reserved by scrollable page content so the floating dock
+  /// never makes the final rows impossible to read or tap.
+  static const double listBottomClearance = shellFloatingPanelClearance;
 
-  static const double _diameter = 152;
+  final ConnectionProbe connectionProbe;
 
-  /// The power glyph fills ~55% of the 124 px inner circle so it clearly
-  /// dominates the icon-only button.
-  static const double _iconSize = 68;
+  @override
+  State<ConnectionPanel> createState() => _ConnectionPanelState();
+}
+
+class _ConnectionPanelState extends State<ConnectionPanel> {
+  bool _probingConnection = false;
+  ConnectionProbeResult? _connectionProbeResult;
+
+  Future<void> _probeConnection(LocalInbound? inbound) async {
+    if (_probingConnection || inbound == null) return;
+    setState(() => _probingConnection = true);
+    try {
+      final ConnectionProbeResult result = await widget.connectionProbe(
+        inbound,
+      );
+      if (!mounted) return;
+      setState(() {
+        _connectionProbeResult = result;
+        _probingConnection = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _probingConnection = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.dashboardConnectionCheckFailed('$error')),
+        ),
+      );
+    }
+  }
+
+  String _connectionProbeLabel(ConnectionProbeResult? result) {
+    if (result == null) {
+      return context.l10n.dashboardCheckConnection;
+    }
+    if (result.country.isEmpty) {
+      return result.ip;
+    }
+    return context.l10n.dashboardConnectionResult(result.ip, result.country);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colorScheme = theme.colorScheme;
+    final bool dark = theme.brightness == Brightness.dark;
+    final ConnectionController controller = context
+        .watch<ConnectionController>();
+    final LocalInbound? probeInbound = connectionProbeInbound(
+      context.watch<SettingsController>().settings.localInbounds,
+    );
+    final bool showProbe =
+        controller.client != null &&
+        probeInbound != null &&
+        PlatformCapabilities.current.supportsConnectionProbe;
+    return Stack(
+      children: <Widget>[
+        // Scrim strictly under the dock: it darkens the background in the
+        // panel's footprint (margins, rounded corners, safe-area strip) and
+        // does not paint a band above the card.
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    colorScheme.scrim.withValues(alpha: 0),
+                    colorScheme.scrim.withValues(alpha: dark ? 0.32 : 0.10),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Material(
+                key: const ValueKey<String>('vpn-connection-panel'),
+                color: colorScheme.surfaceContainerHigh,
+                elevation: 6,
+                shadowColor: colorScheme.shadow.withValues(alpha: 0.35),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: GhostShape.extraLargeRadius,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _ConnectionSummary(
+                        controller: controller,
+                        probeLabel: showProbe
+                            ? _connectionProbeLabel(_connectionProbeResult)
+                            : null,
+                        showProbeResult: _connectionProbeResult != null,
+                        probing: _probingConnection,
+                        onProbe: () => _probeConnection(probeInbound),
+                      ),
+                      if (controller.error != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        _ErrorCard(message: controller.error!),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ConnectionSummary extends StatelessWidget {
+  const _ConnectionSummary({
+    required this.controller,
+    required this.probeLabel,
+    required this.showProbeResult,
+    required this.probing,
+    required this.onProbe,
+  });
+
+  final ConnectionController controller;
+  final String? probeLabel;
+  final bool showProbeResult;
+  final bool probing;
+  final VoidCallback onProbe;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final ConnectionController controller = context
-        .watch<ConnectionController>();
-    final ConnectionStatus status = this.status;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final ConnectionStatus status = controller.status;
+    final bool connected = status == ConnectionStatus.connected;
+    final Profile? activeProfile = context
+        .watch<ProfilesController>()
+        .activeProfile;
+    final Duration? uptime = controller.uptime;
+    final Color statusColor = connected
+        ? colorScheme.primary
+        : colorScheme.onSurfaceVariant;
+    final String statusLabel = switch (status) {
+      ConnectionStatus.disconnected => context.l10n.dashboardStatusDisconnected,
+      ConnectionStatus.connecting => context.l10n.dashboardStatusConnecting,
+      ConnectionStatus.connected => context.l10n.dashboardStatusConnected,
+    };
+    final String? probeLabel = this.probeLabel;
+    final String? activeServer = activeProfile == null
+        ? null
+        : effectiveServerTag(
+            activeProfile.rawConfig,
+            activeProfile.selectedServer,
+          );
+    final String? subtitle = showProbeResult
+        ? probeLabel
+        : activeServer == null
+        ? null
+        : serverDisplayTag(activeServer);
+    final String traffic =
+        '↓ ${formatRate(controller.downRate)}  ↑ ${formatRate(controller.upRate)}';
+    final String metrics = connected && uptime != null
+        ? '$traffic   ${formatUptime(uptime)}'
+        : traffic;
+
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        return Row(
+          children: <Widget>[
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleLarge?.copyWith(
+                              color: statusColor,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          if (subtitle != null)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          const SizedBox(height: 2),
+                          Text(
+                            metrics,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (probeLabel != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: probeLabel,
+                        child: IconButton.filledTonal(
+                          key: const ValueKey<String>(
+                            'connection-probe-button',
+                          ),
+                          onPressed: probing ? null : onProbe,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          icon: probing
+                              ? const SizedBox(
+                                  key: ValueKey<String>(
+                                    'connection-probe-busy',
+                                  ),
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.key_outlined),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _VpnControl(
+              controller: controller,
+              compact: constraints.maxWidth < 420,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _VpnControl extends StatelessWidget {
+  const _VpnControl({required this.controller, required this.compact});
+
+  final ConnectionController controller;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final ConnectionStatus status = controller.status;
     final bool connected = status == ConnectionStatus.connected;
     final bool connecting = status == ConnectionStatus.connecting;
-
-    final Color ringColor = connected
-        ? GhostStatusColors.of(context).success
-        : connecting
-        ? colorScheme.primary
-        : colorScheme.outlineVariant;
-
     final String label = connected
         ? context.l10n.dashboardDisconnect
         : connecting
         ? context.l10n.dashboardStarting
         : context.l10n.dashboardConnect;
+    final Widget icon = connecting
+        ? const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            connected ? Icons.stop_rounded : Icons.power_settings_new,
+            size: 24,
+          );
+    final VoidCallback? onPressed = connecting
+        ? null
+        : () => unawaited(connected ? controller.stop() : controller.start());
 
-    return SizedBox(
-      width: _diameter,
-      height: _diameter,
-      child: Stack(
-        alignment: Alignment.center,
-        children: <Widget>[
-          if (status != ConnectionStatus.disconnected)
-            Container(
-              width: _diameter,
-              height: _diameter,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: ringColor.withValues(alpha: 0.2),
-                  width: 8,
-                ),
-              ),
-            ),
-          SizedBox(
-            width: _diameter - 28,
-            height: _diameter - 28,
-            child: Tooltip(
-              message: label,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  shape: const CircleBorder(),
-                  backgroundColor: connected
-                      ? colorScheme.errorContainer
-                      : colorScheme.primaryContainer,
-                  foregroundColor: connected
-                      ? colorScheme.onErrorContainer
-                      : colorScheme.onPrimaryContainer,
-                ),
-                onPressed: connecting
-                    ? null
-                    : () {
-                        if (status == ConnectionStatus.connected) {
-                          controller.stop();
-                        } else {
-                          controller.start();
-                        }
-                      },
-                child: const Icon(Icons.power_settings_new, size: _iconSize),
-              ),
-            ),
-          ),
-        ],
+    return Tooltip(
+      message: label,
+      child: FilledButton(
+        key: const ValueKey<String>('vpn-connect-button'),
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: connected
+              ? colorScheme.errorContainer
+              : colorScheme.primary,
+          foregroundColor: connected
+              ? colorScheme.onErrorContainer
+              : colorScheme.onPrimary,
+          minimumSize: Size(compact ? 64 : 96, 56),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 24),
+          shape: const StadiumBorder(),
+        ),
+        child: icon,
       ),
     );
-  }
-}
-
-/// Uptime readout under the hero button (or the tap-connect hint while the
-/// tunnel is down).
-class _StatusUptimeText extends StatelessWidget {
-  const _StatusUptimeText({required this.controller});
-
-  final ConnectionController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme textTheme = Theme.of(context).textTheme;
-    final Duration? uptime = controller.uptime;
-    if (controller.status == ConnectionStatus.connected && uptime != null) {
-      return Text(
-        context.l10n.dashboardUptime(formatUptime(uptime)),
-        style: textTheme.bodyLarge?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-        ),
-      );
-    }
-    return const SizedBox.shrink();
   }
 }
 
@@ -688,10 +856,7 @@ class _ErrorCard extends StatelessWidget {
   }
 }
 
-/// The slim, full-width low-emphasis row that toggles the statistics panel:
-/// one inkwell card with the existing chart icon (collapsed) that flips to
-/// the existing collapse chevron (expanded) plus the existing Statistics
-/// label. The whole row is the tap target.
+/// Compact card above Profiles that toggles the detailed statistics panel.
 class _StatsToggleCard extends StatelessWidget {
   const _StatsToggleCard({required this.expanded, required this.onTap});
 
@@ -905,8 +1070,8 @@ class _StatsPanel extends StatelessWidget {
   }
 }
 
-/// The active-subscription card on the Dashboard: one compact card under the
-/// stats panel with the ACTIVE subscription profile's traffic progress
+/// Active-subscription details above the Dashboard's profile list: one compact
+/// card with the ACTIVE profile's traffic progress
 /// bar, the expiry countdown and the portal/support shortcuts.
 ///
 /// It is rendered ONLY while the active profile is a remote subscription
@@ -916,10 +1081,17 @@ class _StatsPanel extends StatelessWidget {
 /// The profiles section header and its per-tile menu keep their existing
 /// entries - this card is an addition, not a move.
 class _ActiveSubscriptionCard extends StatelessWidget {
-  const _ActiveSubscriptionCard({required this.urlOpener});
+  const _ActiveSubscriptionCard({
+    required this.urlOpener,
+    required this.profile,
+  });
 
   /// Opens the portal/support URLs (wired through the hosting page).
   final UrlOpener urlOpener;
+
+  /// The chip-selected profile whose metadata is previewed; null for the
+  /// synthetic Ungrouped group or when no profile offers servers.
+  final Profile? profile;
 
   /// Opens [url] through [urlOpener]; a `false` hand-off (the opener never
   /// throws) is reported with a snackbar (same shape as the profiles
@@ -940,7 +1112,6 @@ class _ActiveSubscriptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Profile? profile = context.watch<ProfilesController>().activeProfile;
     final SubscriptionInfo subscription =
         profile?.subscription ?? SubscriptionInfo.none;
     final String? title = subscription.title?.trim();
@@ -970,52 +1141,139 @@ class _ActiveSubscriptionCard extends StatelessWidget {
     final Color expiryColor = expired || (daysLeft != null && daysLeft <= 3)
         ? colorScheme.error
         : colorScheme.onSurfaceVariant;
+    final bool hasTraffic = subscription.hasQuota && used != null;
+    final bool hasExpiry = subscription.expire != null && daysLeft != null;
+    final bool hasPortal = subscription.portalUrl != null;
+    final bool hasSupport = subscription.supportUrl != null;
+    final bool hasActions = hasPortal || hasSupport;
+    final bool hasStatus = hasTraffic || hasExpiry;
+    final ButtonStyle actionStyle = FilledButton.styleFrom(
+      minimumSize: const Size(0, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    );
+    final Widget? headerActions = hasActions
+        ? Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            alignment: WrapAlignment.end,
+            children: <Widget>[
+              if (hasPortal)
+                FilledButton.tonalIcon(
+                  style: actionStyle,
+                  onPressed: () => _openUrl(context, subscription.portalUrl),
+                  icon: const Icon(Icons.public, size: 18),
+                  label: Text(l10n.profilesMenuPortal),
+                ),
+              if (hasSupport)
+                FilledButton.tonalIcon(
+                  style: actionStyle,
+                  onPressed: () => _openUrl(context, subscription.supportUrl),
+                  icon: const Icon(Icons.help_outline, size: 18),
+                  label: Text(l10n.profilesMenuSupport),
+                ),
+            ],
+          )
+        : null;
+    final Widget titleColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          profile!.name,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        // The provider's profile title, when the user named the profile
+        // differently, keeps the subscription identifiable.
+        if (title != null && title.isNotEmpty && title != profile!.name)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              title,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
     return Card(
-      margin: EdgeInsets.zero,
+      margin: const EdgeInsets.only(bottom: 12),
       color: colorScheme.surfaceContainerLow,
       shape: const RoundedRectangleBorder(borderRadius: GhostShape.groupRadius),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              profile!.name,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            // The provider's profile title, when the user named the profile
-            // differently, keeps the subscription identifiable.
-            if (title != null && title.isNotEmpty && title != profile.name)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  title,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
+            if (headerActions != null)
+              LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  // Short names and wide panels keep their actions on the
+                  // right; on narrow cards the buttons move below the title
+                  // so neither side is squeezed.
+                  if (constraints.maxWidth >= 360) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(child: titleColumn),
+                        const SizedBox(width: 12),
+                        headerActions,
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      titleColumn,
+                      const SizedBox(height: 10),
+                      headerActions,
+                    ],
+                  );
+                },
+              )
+            else
+              titleColumn,
             // The provider's announcement (plain text or decoded Base64
             // from the `announce` header / `#announce:` body directive).
             if (announce != null && announce.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  announce,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontStyle: FontStyle.italic,
-                  ),
+              Container(
+                margin: const EdgeInsets.only(top: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerHigh,
+                  borderRadius: GhostShape.mediumRadius,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(
+                      Icons.campaign_outlined,
+                      size: 18,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        announce,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            if (hasStatus) const SizedBox(height: 14),
             // Traffic progress: the bar plus the "used of total" line and
             // the rounded percentage (only with actually counted traffic).
-            if (subscription.hasQuota && used != null) ...<Widget>[
+            if (hasTraffic) ...<Widget>[
               SizedBox(
                 height: 6,
                 child: LinearProgressIndicator(
@@ -1051,7 +1309,8 @@ class _ActiveSubscriptionCard extends StatelessWidget {
                     Text(
                       '${((fraction ?? 0.0) * 100).round()}%',
                       style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
                         fontFeatures: const <FontFeature>[
                           FontFeature.tabularFigures(),
                         ],
@@ -1061,9 +1320,9 @@ class _ActiveSubscriptionCard extends StatelessWidget {
               ),
             ],
             // Expiry countdown (same strings as the profiles page's tile).
-            if (subscription.expire != null && daysLeft != null)
+            if (hasExpiry)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: EdgeInsets.only(top: hasTraffic ? 8 : 0),
                 child: Row(
                   children: <Widget>[
                     Icon(Icons.schedule, size: 16, color: expiryColor),
@@ -1076,34 +1335,6 @@ class _ActiveSubscriptionCard extends StatelessWidget {
                           : l10n.profilesExpired,
                       style: textTheme.bodySmall?.copyWith(color: expiryColor),
                     ),
-                  ],
-                ),
-              ),
-            // Portal/support shortcuts (left aligned; wrapped when both are
-            // present so they cannot overflow on narrow screens).
-            if (subscription.portalUrl != null ||
-                subscription.supportUrl != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Wrap(
-                  children: <Widget>[
-                    if (subscription.portalUrl != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: TextButton.icon(
-                          onPressed: () =>
-                              _openUrl(context, subscription.portalUrl),
-                          icon: const Icon(Icons.public),
-                          label: Text(l10n.profilesMenuPortal),
-                        ),
-                      ),
-                    if (subscription.supportUrl != null)
-                      TextButton.icon(
-                        onPressed: () =>
-                            _openUrl(context, subscription.supportUrl),
-                        icon: const Icon(Icons.help_outline),
-                        label: Text(l10n.profilesMenuSupport),
-                      ),
                   ],
                 ),
               ),

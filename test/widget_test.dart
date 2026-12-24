@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app smoke test builds [GhostApp] inside the providers `main()` sets up
-// and verifies the shell renders exactly the two retained destinations
-// (Dashboard + Settings). ProfilesPage and GroupsPage live as pushed routes
-// from the Dashboard now, so no shell destination carries their labels.
+// and verifies the adaptive NavigationDrawer, the settings destinations moved
+// into it, and the shared floating VPN panel. Profiles management remains a
+// pushed route from the Dashboard.
 //
 // The real app reads SharedPreferences asynchronously before `runApp`; the
 // test uses `setMockInitialValues` so no platform channel is touched. Every
@@ -25,6 +25,7 @@ import 'package:ghost_proxy/main.dart';
 import 'package:ghost_proxy/pages/dashboard_page.dart';
 import 'package:ghost_proxy/pages/desktop_content.dart';
 import 'package:ghost_proxy/pages/settings_page.dart';
+import 'package:ghost_proxy/pages/settings_section.dart';
 import 'package:ghost_proxy/theme.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
@@ -73,6 +74,9 @@ void main() {
   });
 
   testWidgets('app shell renders the dashboard', (WidgetTester tester) async {
+    // A wide window pins the permanent drawer regardless of host OS.
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final SharedPreferences preferences = await SharedPreferences.getInstance();
 
     await tester.pumpWidget(
@@ -84,23 +88,62 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
 
     expect(find.byType(MaterialApp), findsOneWidget);
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Ghost'), findsOneWidget);
-    expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Settings'), findsWidgets);
-    // The shell keeps exactly two destinations: Dashboard and Settings.
-    // Profiles (management) and Groups (live groups/delays) are pushed
-    // routes from the Dashboard, so their nav labels must be gone from the
-    // shell - but the Dashboard legitimately renders localized 'Profiles'
-    // (section header) and 'Groups' (tooltip) content, so nothing here
-    // asserts findNothing for those strings.
-    final NavigationRail rail = tester.widget<NavigationRail>(
-      find.byType(NavigationRail),
+    expect(find.byType(NavigationDrawer), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(ConnectionPanel), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('open-navigation-drawer')),
+      findsNothing,
     );
-    expect(rail.destinations, hasLength(2));
+    expect(find.text('Ghost'), findsNWidgets(2));
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('General'), findsOneWidget);
+    expect(find.text('Device identity'), findsOneWidget);
+    expect(find.text('Routes'), findsOneWidget);
+    expect(find.text('Connections'), findsOneWidget);
+    expect(find.text('Logs'), findsOneWidget);
+    final NavigationDrawer drawer = tester.widget<NavigationDrawer>(
+      find.byType(NavigationDrawer),
+    );
+    expect(
+      drawer.children.whereType<NavigationDrawerDestination>(),
+      hasLength(7),
+    );
   });
 
-  testWidgets('wide desktop shell centers Dashboard and Settings in a column', (
+  testWidgets('narrow desktop windows use the modal drawer', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      telegramPromptStorageKey: true,
+    });
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: buildProviders(preferences),
+        child: GhostApp(updateChecker: buildNoUpdateChecker()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 3));
+
+    // Desktop no longer forces a permanent sidebar: 800 dp is below the
+    // responsive breakpoint, so the menu button opens a modal drawer.
+    expect(find.byType(NavigationDrawer), findsNothing);
+    final Finder menuButton = find.byKey(
+      const ValueKey<String>('open-navigation-drawer'),
+    );
+    expect(menuButton, findsOneWidget);
+    await tester.tap(menuButton);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDrawer), findsOneWidget);
+  });
+
+  testWidgets('wide desktop shell centers Dashboard and General in a column', (
     WidgetTester tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -120,32 +163,120 @@ void main() {
         ),
       );
       await tester.pump(const Duration(seconds: 3));
-      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.tap(find.text('General'));
       await tester.pumpAndSettle();
 
-      final Rect contentArea = tester.getRect(
-        find.ancestor(
-          of: find.byType(SettingsPage),
-          matching: find.byType(DesktopContent),
-        ),
-      );
-      for (final Type pageType in <Type>[DashboardPage, SettingsPage]) {
-        final Rect rect = tester.getRect(
-          find.byType(pageType, skipOffstage: false),
-        );
+      for (final Type pageType in <Type>[DashboardPage, GeneralSettingsPage]) {
+        final Finder pageFinder = find.byType(pageType, skipOffstage: false);
+        final Finder contentFinder = pageType == DashboardPage
+            ? find.descendant(
+                of: pageFinder,
+                matching: find.byType(CustomScrollView, skipOffstage: false),
+                skipOffstage: false,
+              )
+            : find.descendant(
+                of: pageFinder,
+                matching: find.byType(ListView, skipOffstage: false),
+                skipOffstage: false,
+              );
+        expect(contentFinder, findsOneWidget);
+        final Rect pageRect = tester.getRect(pageFinder);
+        final Rect contentRect = tester.getRect(contentFinder);
         expect(
-          rect.width,
+          contentRect.width,
           moreOrLessEquals(DesktopContent.maxContentWidth, epsilon: 0.1),
-          reason: '$pageType must not stretch across the desktop window',
+          reason:
+              '$pageType content must not stretch across the desktop window',
         );
         expect(
-          rect.left - contentArea.left,
-          moreOrLessEquals(contentArea.right - rect.right, epsilon: 0.1),
-          reason: '$pageType must be centered inside the shell content area',
+          contentRect.left - pageRect.left,
+          moreOrLessEquals(pageRect.right - contentRect.right, epsilon: 0.1),
+          reason:
+              '$pageType content must be centered inside its full-width page',
         );
+        // The AppBar background spans the ENTIRE page, not only the centered
+        // content column.
+        final Finder appBarFinder = find.descendant(
+          of: pageFinder,
+          matching: find.byType(AppBar, skipOffstage: false),
+          skipOffstage: false,
+        );
+        expect(tester.getRect(appBarFinder).width, pageRect.width);
       }
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  testWidgets('compact shell uses a modal drawer and keeps the VPN panel', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      telegramPromptStorageKey: true,
+    });
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: buildProviders(preferences),
+        child: GhostApp(updateChecker: buildNoUpdateChecker()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 3));
+
+    expect(find.byType(NavigationDrawer), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('open-navigation-drawer')),
+      findsOneWidget,
+    );
+    expect(find.byType(ConnectionPanel), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('open-navigation-drawer')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDrawer), findsOneWidget);
+
+    await tester.tap(find.text('General'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GeneralSettingsPage), findsOneWidget);
+    expect(find.byType(NavigationDrawer), findsNothing);
+    expect(find.byType(ConnectionPanel), findsOneWidget);
+
+    final BuildContext pageContext = tester.element(
+      find.byType(GeneralSettingsPage),
+    );
+    final ColorScheme colors = Theme.of(pageContext).colorScheme;
+    final Material group = tester.widget<Material>(
+      find
+          .descendant(
+            of: find.byType(SettingsSection).first,
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(group.color, colors.surfaceContainer);
+
+    final Finder finalSetting = find.text(
+      'Some changes take effect on the next connection.',
+    );
+    await tester.scrollUntilVisible(
+      finalSetting,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.ensureVisible(finalSetting);
+    await tester.pumpAndSettle();
+    final Rect panel = tester.getRect(
+      find.byKey(const ValueKey<String>('vpn-connection-panel')),
+    );
+    expect(tester.getRect(finalSetting).bottom, lessThanOrEqualTo(panel.top));
   });
 }

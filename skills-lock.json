@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "flutter-expert": {
+      "commit": "2a775921812cc1621a104c29adc2a72d0d243b9d",
+      "computedHash": "57f7388fe88cfa626a61b5aaf6bec4dcd1815cacb360080d65cbebd045dfb348",
+      "skillPath": "plugin/skills/flutter-expert/SKILL.md",
+      "source": "Jeffallan/claude-skills",
+      "sourceType": "github"
+    },
+    "material-3": {
+      "commit": "14385f2bf3804d8779f8b4db2604211f1e70b4c1",
+      "computedHash": "eb072deb6fb42a9e3ce1853ffd8420adb99dfbe1d6327bc22c5ad47edb77f56c",
+      "skillPath": "skills/material-3/SKILL.md",
+      "source": "hamen/material-3-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
