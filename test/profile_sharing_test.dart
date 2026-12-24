@@ -24,8 +24,8 @@ Profile _profile({
 );
 
 void main() {
-  test('remote profile shares its exact subscription/crypt link', () {
-    const String link = 'happ://crypt5/AbCdEf';
+  test('remote profile shares its exact subscription link', () {
+    const String link = 'https://example.com/subscription.json';
     expect(shareLinkForProfile(_profile(remoteUrl: link, config: '{}')), link);
   });
 

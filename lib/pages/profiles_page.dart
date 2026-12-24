@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:ghost_proxy/l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
-import '../backend/crypt_links.dart';
 import '../backend/device_identity.dart';
 import '../backend/platform_capabilities.dart';
 import '../backend/profile_store.dart';
@@ -125,7 +124,7 @@ class _EmptyProfilesView extends StatelessWidget {
 
 /// Scans and validates one importable input, then opens the existing add
 /// dialog prefilled in remote or pasted mode. The add path remains the single
-/// place that fetches/decrypts/validates and persists profiles.
+/// place that fetches/validates and persists profiles.
 Future<void> _scanProfileQr(BuildContext context) async {
   if (!Platform.isAndroid) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -141,8 +140,7 @@ Future<void> _scanProfileQr(BuildContext context) async {
   if (!context.mounted || scanned == null || scanned.isEmpty) return;
   final String value = scanned.trim();
   final bool remote =
-      value.startsWith('https://') ||
-      RegExp(r'^happ://crypt(?:[1-5])?/', caseSensitive: false).hasMatch(value);
+      value.startsWith('https://') || value.startsWith('http://');
   final bool proxy = RegExp(
     r'^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|tuic5|socks|socks4|socks5|http|https|wireguard|wg|awg|vpn|masque|slipstream|dnstt|ssh)://',
     caseSensitive: false,
@@ -558,7 +556,6 @@ class _AddProfileDialog extends StatefulWidget {
 class _AddProfileDialogState extends State<_AddProfileDialog> {
   _AddMode _mode = _AddMode.remote;
   bool _busy = false;
-  bool _decrypting = false;
   String? _error;
   List<String> _pendingWarnings = <String>[];
   String? _defaultName;
@@ -581,11 +578,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
     _urlController.addListener(_onUrlChanged);
     final String? input = widget.initialInput;
     if (input == null || input.isEmpty) return;
-    if (input.startsWith('https://') ||
-        RegExp(
-          r'^happ://crypt(?:[1-5])?/',
-          caseSensitive: false,
-        ).hasMatch(input)) {
+    if (input.startsWith('https://') || input.startsWith('http://')) {
       _mode = _AddMode.remote;
       _urlController.text = input;
     } else {
@@ -605,38 +598,6 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
 
   void _onUrlChanged() {
     if (mounted) setState(() {});
-  }
-
-  bool get _encryptedLinkDetected {
-    if (_mode != _AddMode.remote) return false;
-    final String value = _urlController.text.trim();
-    return value.isNotEmpty && isCryptLink(value);
-  }
-
-  Future<void> _decryptLink() async {
-    final String encrypted = _urlController.text.trim();
-    if (encrypted.isEmpty || _decrypting) return;
-    setState(() {
-      _decrypting = true;
-      _error = null;
-    });
-    try {
-      // Yield once so the disabled button can paint before RSA/ChaCha work.
-      await Future<void>.delayed(Duration.zero);
-      final String decrypted = resolveCryptLink(encrypted).trim();
-      if (!mounted) return;
-      _urlController.value = TextEditingValue(
-        text: decrypted,
-        selection: TextSelection.collapsed(offset: decrypted.length),
-      );
-      setState(() => _decrypting = false);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _decrypting = false;
-        _error = describeSubscriptionError(error, context.l10n);
-      });
-    }
   }
 
   /// Returns the raw config text, or null (after showing an error) when the
@@ -677,7 +638,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
     });
     try {
       // Identity headers (UA + optional X-HWID) resolved once, before the
-      // async fetch below. A crypt link swaps its UA inside the fetcher.
+      // async fetch below.
       final Map<String, String> headers = headersFor(context, _sendHwid);
       final SubscriptionFetchResult result = await fetchSubscriptionInput(
         url,
@@ -858,40 +819,6 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
                   ),
                   onSubmitted: (_) => _create(),
                 ),
-                if (_encryptedLinkDetected) ...<Widget>[
-                  const SizedBox(height: 8),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.secondaryContainer,
-                      borderRadius: GhostShape.mediumRadius,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.info_outline,
-                            size: 20,
-                            color: colorScheme.onSecondaryContainer,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              context.l10n.profilesEncryptedLinkDetected,
-                              style: TextStyle(
-                                color: colorScheme.onSecondaryContainer,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _decrypting ? null : _decryptLink,
-                            child: Text(context.l10n.profilesDecryptLink),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(context.l10n.profileSendHwid),
@@ -1093,17 +1020,8 @@ void _openHelpDialog(BuildContext context) {
 }
 
 /// Maps a subscription fetch error to the user-facing detail text used in
-/// the "could not fetch / update failed" messages: unsupported encrypted
-/// link schemes (incy) get the localized "not supported" text, crypt links
-/// that cannot be decrypted get the localized decryption-failure text, and
-/// everything else keeps its `toString()` (HTTP status, invalid URL, ...).
+/// the "could not fetch / update failed" messages.
 String describeSubscriptionError(Object error, AppLocalizations l10n) {
-  if (error is CryptUnsupportedException) {
-    return l10n.profilesCryptUnsupported;
-  }
-  if (error is CryptLinkException) {
-    return l10n.profilesCryptInvalid;
-  }
   return '$error';
 }
 
@@ -1145,9 +1063,8 @@ Future<Profile> _fetchUpdatedProfile(
   required Map<String, String> headers,
   SubscriptionUpdateMode mode = SubscriptionUpdateMode.direct,
 }) async {
-  // The stored remote value may itself be a Happ/v2RayTun crypt link: the
-  // fetcher resolves it locally and presents the decrypted URL with the
-  // matching client's User-Agent.
+  // The stored remote value is passed to the fetcher unchanged; only plain
+  // http(s) subscription URLs are fetched.
   final Future<SubscriptionFetchResult> result;
   switch (mode) {
     case SubscriptionUpdateMode.direct:

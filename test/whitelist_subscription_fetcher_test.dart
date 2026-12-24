@@ -26,7 +26,6 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_proxy/backend/subscription_fetcher.dart';
-import 'package:ghost_proxy/backend/crypt_links.dart';
 import 'package:ghost_proxy/backend/ghost_subscription_crypto.dart';
 import 'package:ghost_proxy/backend/whitelist_subscription_fetcher.dart';
 import 'package:http/http.dart' as http;
@@ -464,30 +463,6 @@ void main() {
       // 32-byte ephemeral header + 12-byte nonce + 5 bytes + 16-byte tag.
       expect(probe.length, (32 + 12 + 5 + 16) * 2);
     });
-
-    test(
-      'a happ crypt-link wrapper resolves and swaps the User-Agent',
-      () async {
-        final String wrapped =
-            'happ://add/${base64.encode(utf8.encode(_upstreamUrl))}';
-        await harness.fetch(input: wrapped, script: const Script());
-        // `a` carries the DECRYPTED (resolved) URL, not the wrapper.
-        expect(
-          utf8.decode(await harness.server.openHex(harness.aHex!)),
-          _upstreamUrl,
-        );
-        // The header map inside `h` carries the Happ client UA instead of
-        // the identity one; every other identity header is untouched.
-        final Map<String, dynamic> decrypted = jsonDecode(
-          utf8.decode(await harness.server.openHex(harness.hHex!)),
-        ) as Map<String, dynamic>;
-        expect(decrypted['User-Agent'], happUserAgent);
-        expect(decrypted['X-HWID'], _identityHeaders['X-HWID']);
-        expect(decrypted['X-Device-Model'], _identityHeaders['X-Device-Model']);
-        expect(decrypted['X-Device-OS'], _identityHeaders['X-Device-OS']);
-        expect(decrypted['x-ver-os'], _identityHeaders['x-ver-os']);
-      },
-    );
   });
 
   group('response opening', () {
@@ -560,7 +535,7 @@ void main() {
           'vless://uuid@host:443?type=tcp#node';
       final SubscriptionFetchResult result =
           await fetchWhitelistSubscriptionInput(
-            'happ://add/${base64.encode(utf8.encode(payload))}',
+            payload,
             identityHeaders: _identityHeaders,
             client: Harness.neverClient(),
             serverPublicKeyBase64: harness.server.rawBase64,

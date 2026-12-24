@@ -210,14 +210,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get profilesConfigUrl => 'URL конфигурации';
 
   @override
-  String get profilesConfigUrlHint =>
-      'https://example.com/config.json или happ://crypt/...';
-
-  @override
-  String get profilesEncryptedLinkDetected => 'Обнаружена зашифрованная ссылка';
-
-  @override
-  String get profilesDecryptLink => 'Расшифровать';
+  String get profilesConfigUrlHint => 'https://example.com/config.json';
 
   @override
   String get profilesConfigLabel =>
@@ -302,13 +295,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String profilesUpdateFailed(String error) {
     return 'Не удалось обновить: $error';
   }
-
-  @override
-  String get profilesCryptUnsupported =>
-      'Этот тип шифрованных ссылок пока не поддерживается.';
-
-  @override
-  String get profilesCryptInvalid => 'Не удалось расшифровать ссылку подписки.';
 
   @override
   String get profilesUpdateAll => 'Обновить все подписки';

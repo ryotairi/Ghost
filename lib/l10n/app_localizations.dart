@@ -452,23 +452,11 @@ abstract class AppLocalizations {
   /// **'Config URL'**
   String get profilesConfigUrl;
 
-  /// Remote config URL field hint (crypt links are accepted too).
+  /// Remote config URL field hint.
   ///
   /// In en, this message translates to:
-  /// **'https://example.com/config.json or happ://crypt/...'**
+  /// **'https://example.com/config.json'**
   String get profilesConfigUrlHint;
-
-  /// Short notice below the add-profile URL field when a supported encrypted link is detected.
-  ///
-  /// In en, this message translates to:
-  /// **'Encrypted link detected'**
-  String get profilesEncryptedLinkDetected;
-
-  /// Button replacing an encrypted subscription link with its decrypted value.
-  ///
-  /// In en, this message translates to:
-  /// **'Decrypt'**
-  String get profilesDecryptLink;
 
   /// Config content field label in the add dialog and editor.
   ///
@@ -595,18 +583,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update failed: {error}'**
   String profilesUpdateFailed(String error);
-
-  /// Error when a crypt link uses an encrypted scheme this app has no keys for (e.g. incy).
-  ///
-  /// In en, this message translates to:
-  /// **'This encrypted link type is not supported yet.'**
-  String get profilesCryptUnsupported;
-
-  /// Error when a crypt link is malformed or no bundled key decrypts it.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not decrypt the subscription link.'**
-  String get profilesCryptInvalid;
 
   /// Tooltip of the app-bar action refreshing every subscription.
   ///

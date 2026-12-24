@@ -211,14 +211,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profilesConfigUrl => 'Config URL';
 
   @override
-  String get profilesConfigUrlHint =>
-      'https://example.com/config.json or happ://crypt/...';
-
-  @override
-  String get profilesEncryptedLinkDetected => 'Encrypted link detected';
-
-  @override
-  String get profilesDecryptLink => 'Decrypt';
+  String get profilesConfigUrlHint => 'https://example.com/config.json';
 
   @override
   String get profilesConfigLabel => 'Config (sing-box JSON or share links)';
@@ -302,13 +295,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String profilesUpdateFailed(String error) {
     return 'Update failed: $error';
   }
-
-  @override
-  String get profilesCryptUnsupported =>
-      'This encrypted link type is not supported yet.';
-
-  @override
-  String get profilesCryptInvalid => 'Could not decrypt the subscription link.';
 
   @override
   String get profilesUpdateAll => 'Update all subscriptions';

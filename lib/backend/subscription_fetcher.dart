@@ -3,7 +3,6 @@
 
 import 'package:http/http.dart' as http;
 
-import 'crypt_links.dart';
 import 'subscription_info.dart';
 
 /// A subscription GET's body plus the metadata parsed from its headers.
@@ -69,32 +68,20 @@ Future<SubscriptionFetchResult> fetchSubscription(
   }
 }
 
-/// Loads subscription content for [input], which may be a plain http(s)
-/// subscription URL or a Happ/v2RayTun crypt link (resolved fully locally).
-/// For crypt links the User-Agent is replaced with the matching client's
-/// ([happUserAgent] or [v2RayTunUserAgent]) so providers that gate on the
-/// importing app keep serving the full profile list; identity headers other
-/// than the User-Agent (HWID, device model/OS) are always forwarded.
-///
-/// Literal (non-URL) payloads - e.g. a `happ://add/<base64 share link>` that
-/// wraps config text instead of a remote URL - are returned as-is with only
-/// the metadata their own `#key: value` body directives carry
-/// ([SubscriptionInfo.fromBody]), and crypt-linked http(s) URLs are fetched
-/// with every response header parsed normally.
+/// Loads subscription content for [input]: an http(s) subscription URL is
+/// fetched with [identityHeaders], while a non-URL payload is treated as
+/// literal subscription/config text (no fetch, metadata only from its own
+/// `#key: value` body directives, [SubscriptionInfo.fromBody]).
 Future<SubscriptionFetchResult> fetchSubscriptionInput(
   String input, {
   required Map<String, String> identityHeaders,
 }) async {
-  final ResolvedSubscriptionInput resolved = resolveSubscriptionInput(input);
-  if (resolved.url != null) {
-    return fetchSubscription(
-      resolved.url!,
-      headers: subscriptionHeaders(identityHeaders, input),
-    );
+  final String text = input.trim();
+  if (text.startsWith('http://') || text.startsWith('https://')) {
+    return fetchSubscription(text, headers: identityHeaders);
   }
-  final String body = resolved.content ?? '';
   return SubscriptionFetchResult(
-    body: body,
-    info: SubscriptionInfo.fromBody(body),
+    body: input,
+    info: SubscriptionInfo.fromBody(input),
   );
 }

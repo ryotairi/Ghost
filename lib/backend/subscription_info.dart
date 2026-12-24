@@ -200,7 +200,7 @@ class SubscriptionInfo {
   }
 
   /// The metadata carried by a subscription body alone (no response
-  /// headers, e.g. decrypted crypt links and pasted payloads).
+  /// headers, e.g. pasted payloads).
   factory SubscriptionInfo.fromBody(String body) => none.mergedWithBody(body);
 
   /// Restores the value encoded by [toJson]; unknown shapes degrade to the

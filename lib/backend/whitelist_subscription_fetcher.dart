@@ -7,7 +7,6 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart' show SimplePublicKey;
 import 'package:http/http.dart' as http;
 
-import 'crypt_links.dart';
 import 'ghost_subscription_crypto.dart';
 import 'subscription_fetcher.dart';
 import 'subscription_info.dart';
@@ -153,14 +152,12 @@ String extractGhostCiphertext(String body) {
 /// the encrypted Ghost subscription-server protocol, tunneled directly
 /// through the Yandex Translate page cover.
 ///
-///  - Literal (non-URL) payloads - e.g. a `happ://add/<base64 share link>`
-///    that wraps config text - are returned as-is with only the metadata
+///  - Literal (non-URL) payloads are returned as-is with only the metadata
 ///    their own `#key: value` body directives carry
 ///    ([SubscriptionInfo.fromBody]); NOTHING is sent anywhere.
-///  - For a URL (after local crypt-link resolution) the final upstream
-///    URL, the one-use client response RAW public key and the FINAL
-///    resolved subscription/device header map (crypt-link User-Agent,
-///    spoofed device headers) are each sealed (X25519 + HKDF-SHA256 +
+///  - For an http(s) URL the final upstream URL, the one-use client response
+///    RAW public key and the FINAL resolved subscription/device header map
+///    (spoofed device headers) are each sealed (X25519 + HKDF-SHA256 +
 ///    ChaCha20-Poly1305, lib/backend/ghost_subscription_crypto.dart) to
 ///    the embedded server public key and travel as the hex query values
 ///    `a`/`b`/`h` of an inner `https://[ghostSubscriptionServerHost]/gh`
@@ -206,15 +203,13 @@ Future<SubscriptionFetchResult> fetchWhitelistSubscriptionInput(
   Duration timeout = const Duration(seconds: 30),
   String serverPublicKeyBase64 = ghostSubscriptionServerPublicKeyBase64,
 }) async {
-  final ResolvedSubscriptionInput resolved = resolveSubscriptionInput(input);
-  if (resolved.url == null) {
-    final String body = resolved.content ?? '';
+  final String url = input.trim();
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
     return SubscriptionFetchResult(
-      body: body,
-      info: SubscriptionInfo.fromBody(body),
+      body: input,
+      info: SubscriptionInfo.fromBody(input),
     );
   }
-  final String url = resolved.url!;
   // Same shape as the direct fetcher: only absolute http(s) URLs with a
   // host are fetchable at all (the error text mirrors
   // [fetchSubscription]).
@@ -228,13 +223,8 @@ Future<SubscriptionFetchResult> fetchWhitelistSubscriptionInput(
   final bool ownsClient = client == null;
   final http.Client effectiveClient = client ?? http.Client();
   try {
-    // Exactly like the direct fetcher: the final header map keeps the
-    // crypt-link's client User-Agent (resolved locally, never sent to
-    // Yandex in plaintext) and the identity/device headers.
-    final Map<String, String> headers = subscriptionHeaders(
-      identityHeaders,
-      input,
-    );
+    // Device identity headers travel only inside the encrypted envelope.
+    final Map<String, String> headers = identityHeaders;
     final SimplePublicKey serverKey = importGhostRawPublicKey(
       Uint8List.fromList(base64.decode(serverPublicKeyBase64)),
     );

@@ -41,7 +41,7 @@ Future<Uint8List?> qrPng(String text, {int size = 768}) async {
 }
 
 /// Returns what the profile can share: a remote subscription keeps its exact
-/// URL (including happ://crypt1..5); a local profile exports the selected
+/// URL; a local profile exports the selected
 /// concrete outbound as its standard protocol URI. With no explicit pick the
 /// first member of the generated `proxy` selector is used.
 String? shareLinkForProfile(Profile profile) {

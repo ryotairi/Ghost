@@ -754,7 +754,7 @@ class _ConnectionSummary extends StatelessWidget {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.key_outlined),
+                              : const Icon(Icons.signal_cellular_alt_outlined),
                         ),
                       ),
                     ],

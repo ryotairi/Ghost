@@ -241,14 +241,10 @@
   "@profilesConfigUrl": {
     "description": "Remote config URL field label in the add dialog."
   },
-  "profilesConfigUrlHint": "https://example.com/config.json or happ://crypt/...",
+  "profilesConfigUrlHint": "https://example.com/config.json",
   "@profilesConfigUrlHint": {
-    "description": "Remote config URL field hint (crypt links are accepted too)."
+    "description": "Remote config URL field hint."
   },
-  "profilesEncryptedLinkDetected": "Encrypted link detected",
-  "@profilesEncryptedLinkDetected": { "description": "Short notice below the add-profile URL field when a supported encrypted link is detected." },
-  "profilesDecryptLink": "Decrypt",
-  "@profilesDecryptLink": { "description": "Button replacing an encrypted subscription link with its decrypted value." },
   "profilesConfigLabel": "Config (sing-box JSON or share links)",
   "@profilesConfigLabel": {
     "description": "Config content field label in the add dialog and editor."
@@ -359,14 +355,6 @@
     "placeholders": {
       "error": { "type": "String" }
     }
-  },
-  "profilesCryptUnsupported": "This encrypted link type is not supported yet.",
-  "@profilesCryptUnsupported": {
-    "description": "Error when a crypt link uses an encrypted scheme this app has no keys for (e.g. incy)."
-  },
-  "profilesCryptInvalid": "Could not decrypt the subscription link.",
-  "@profilesCryptInvalid": {
-    "description": "Error when a crypt link is malformed or no bundled key decrypts it."
   },
   "profilesUpdateAll": "Update all subscriptions",
   "@profilesUpdateAll": {
