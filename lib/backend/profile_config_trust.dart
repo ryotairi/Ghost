@@ -39,8 +39,12 @@ class RemoteRawConfigException implements Exception {
 /// extra inbounds, services, file paths, ...). The stored text is re-parsed
 /// through the same limited model used for subscription imports, and the
 /// config is rebuilt from the supported proxies alone (plus imported limiter
-/// layers, whose own rules are dropped). Supported server tags
-/// and their order are preserved. When the stored text contains no supported
+/// layers, whose nested routes keep only their entry hop). Supported server
+/// tags and their order are preserved. Top-level `route.rules` and the other
+/// `route` keys (e.g. `rule_set` definitions those rules need) are carried
+/// through, with rule `outbound` tags remapped to the rebuilt entries and
+/// rules naming an entry the rebuild does not carry dropped. When the stored
+/// text contains no supported
 /// proxy (a raw proxy-free JSON config persisted by an older app version, or
 /// a damaged subscription) a [RemoteRawConfigException] is thrown instead of
 /// returning the raw JSON.
@@ -56,5 +60,8 @@ String trustedConfigForConnection(Profile profile) {
     parsed.proxies,
     wrappers: parsed.wrappers,
     wrapperEntryTag: parsed.wrapperEntryTag,
+    routeFinal: parsed.routeFinal,
+    routeRules: parsed.routeRules,
+    routeExtra: parsed.routeExtra,
   );
 }

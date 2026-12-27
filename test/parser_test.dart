@@ -205,26 +205,14 @@ void main() {
     final ParseResult parsed = parseSubscriptionContent(
       'ghost://${base64Url.encode(utf8.encode(jsonEncode(<String, Object?>{
         'outbounds': <Object?>[
-          <String, Object?>{
-            'type': 'vless',
-            'tag': 'A',
-            'server': 'a.example.com',
-            'server_port': 443,
-            'uuid': 'u',
-            'detour': 'proxy',
-          },
-          <String, Object?>{
-            'type': 'jitsi',
-            'tag': 'proxy',
-            'room_url': 'https://meet.example.com/r',
-          },
+          <String, Object?>{'type': 'vless', 'tag': 'A', 'server': 'a.example.com', 'server_port': 443, 'uuid': 'u', 'detour': 'proxy'},
+          <String, Object?>{'type': 'jitsi', 'tag': 'proxy', 'room_url': 'https://meet.example.com/r'},
         ],
       }))).replaceAll('=', '')}',
     );
 
-    final Map<String, Object?> config = jsonDecode(
-      buildSingboxConfig(parsed.proxies),
-    ) as Map<String, Object?>;
+    final Map<String, Object?> config =
+        jsonDecode(buildSingboxConfig(parsed.proxies)) as Map<String, Object?>;
     final List<Object?> outbounds = config['outbounds']! as List<Object?>;
     final Map<String, Object?> vless = outbounds
         .cast<Map<String, Object?>>()
@@ -1056,12 +1044,14 @@ void main() {
       expect(result.wrapperEntryTag, 'bw');
     });
 
-    test('the built config chains the limiter above the proxy selector', () {
+    test('the built config keeps the limiter explicit hop', () {
       final ParseResult parsed = parseSubscriptionContent(configWithLimiter);
       final String built = buildSingboxConfig(
         parsed.proxies,
         wrappers: parsed.wrappers,
         wrapperEntryTag: parsed.wrapperEntryTag,
+        routeFinal: parsed.routeFinal,
+        routeRules: parsed.routeRules,
       );
       final Map<String, Object?> config =
           jsonDecode(built) as Map<String, Object?>;
@@ -1079,8 +1069,9 @@ void main() {
       expect(wrapper['strategy'], 'global');
       expect(wrapper['mode'], 'bidirectional');
       expect(wrapper['speed'], '2MB');
-      // The wrapper's own route is rebuilt down to the single hop.
-      expect(wrapper['route'], <String, Object?>{'final': 'proxy'});
+      // The wrapper's explicit hop survives instead of being replaced by the
+      // generated `proxy` selector.
+      expect(wrapper['route'], <String, Object?>{'final': 'node'});
       // The limiter is never a selector member / selectable server.
       expect(selector['outbounds'], isNot(contains('bw')));
       // The route section enters through the limiter.
@@ -1112,6 +1103,8 @@ void main() {
         parsed.proxies,
         wrappers: parsed.wrappers,
         wrapperEntryTag: parsed.wrapperEntryTag,
+        routeFinal: parsed.routeFinal,
+        routeRules: parsed.routeRules,
       );
       final Map<String, Object?> config =
           jsonDecode(built) as Map<String, Object?>;
@@ -1127,7 +1120,7 @@ void main() {
         'final': 'bidirectional',
       });
       expect(wrapper('bidirectional')['route'], <String, Object?>{
-        'final': 'proxy',
+        'final': 'direct',
       });
 
       // The generated config re-imports into the same structure.
@@ -1139,6 +1132,8 @@ void main() {
           again.proxies,
           wrappers: again.wrappers,
           wrapperEntryTag: again.wrapperEntryTag,
+          routeFinal: again.routeFinal,
+          routeRules: again.routeRules,
         ),
         built,
       );
@@ -1166,6 +1161,8 @@ void main() {
         parsed.proxies,
         wrappers: parsed.wrappers,
         wrapperEntryTag: parsed.wrapperEntryTag,
+        routeFinal: parsed.routeFinal,
+        routeRules: parsed.routeRules,
       );
       final Map<String, Object?> wrapper =
           (jsonDecode(built)['outbounds'] as List)
@@ -1173,7 +1170,93 @@ void main() {
               .firstWhere(
                 (Map<String, Object?> entry) => entry['tag'] == 'conn',
               );
-      expect(wrapper['route'], <String, Object?>{'final': 'proxy'});
+      expect(wrapper['route'], <String, Object?>{'final': 'node'});
+    });
+
+    test('a ghost limiter keeps its hidden VLESS/Jitsi chain', () {
+      const String source =
+          '{"outbounds":['
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+          '{"type":"jitsi","tag":"jitsi-hidden","room_url":"https://meet.example/room","key":"00"},'
+          '{"type":"vless","tag":"node-hidden","server":"a.example.com","server_port":443,"uuid":"u","detour":"jitsi-hidden"},'
+          '{"type":"bandwidth-limiter","tag":"bs-1","strategy":"global","speed":"2Mbps","route":{"final":"node-hidden"}}'
+          '],"route":{"final":"bs-1"}}';
+      final String link =
+          'ghost://${base64Url.encode(utf8.encode(source)).replaceAll('=', '')}';
+
+      final ParseResult parsed = parseSubscriptionContent(link);
+      expect(parsed.routeFinal, 'bs-1');
+      final Map<String, Object?> config = jsonDecode(
+        buildSingboxConfig(
+          parsed.proxies,
+          wrappers: parsed.wrappers,
+          wrapperEntryTag: parsed.wrapperEntryTag,
+          routeFinal: parsed.routeFinal,
+          routeRules: parsed.routeRules,
+          routeExtra: parsed.routeExtra,
+        ),
+      ) as Map<String, Object?>;
+      final List<Map<String, Object?>> outbounds =
+          (config['outbounds']! as List<Object?>)
+              .map((Object? entry) => Map<String, Object?>.from(entry! as Map))
+              .toList();
+      Map<String, Object?> outbound(String tag) => outbounds.firstWhere(
+        (Map<String, Object?> entry) => entry['tag'] == tag,
+      );
+
+      expect((config['route']! as Map)['final'], 'bs-1');
+      expect(outbound('bs-1')['route'], <String, Object?>{
+        'final': 'node-hidden',
+      });
+      expect(outbound('node-hidden')['detour'], 'jitsi-hidden');
+      // Hidden entries stay configured, but the limiter is the visible entry.
+      expect(outbound('bs-1')['type'], 'bandwidth-limiter');
+      expect(outbound('node-hidden')['tag'], endsWith('-hidden'));
+      expect(outbound('jitsi-hidden')['tag'], endsWith('-hidden'));
+    });
+
+    test('a ghost config keeps route.final and copies route.rules', () {
+      const String source =
+          '{"outbounds":['
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"}'
+          '],"route":{"final":"node","rule_set":['
+          '{"tag":"rs","type":"remote","format":"source","url":"https://rules.example/list"}'
+          '],"rules":['
+          '{"domain_suffix":["kept.example"],"outbound":"node"},'
+          '{"ip_cidr":["203.0.113.0/24"],"outbound":"gone"}'
+          ']}}';
+      final String link =
+          'ghost://${base64Url.encode(utf8.encode(source)).replaceAll('=', '')}';
+
+      final ParseResult parsed = parseSubscriptionContent(link);
+      expect(parsed.routeFinal, 'node');
+      expect(parsed.routeRules, hasLength(2));
+
+      final Map<String, Object?> config = jsonDecode(
+        buildSingboxConfig(
+          parsed.proxies,
+          wrappers: parsed.wrappers,
+          wrapperEntryTag: parsed.wrapperEntryTag,
+          routeFinal: parsed.routeFinal,
+          routeRules: parsed.routeRules,
+          routeExtra: parsed.routeExtra,
+        ),
+      ) as Map<String, Object?>;
+      final Map<String, Object?> route =
+          config['route']! as Map<String, Object?>;
+      expect(route['final'], 'node');
+      expect(route['rule_set'], isA<List<Object?>>());
+      expect(
+        ((route['rule_set']! as List<Object?>).first! as Map)['tag'],
+        'rs',
+      );
+      final List<Object?> rules = route['rules']! as List<Object?>;
+      // The kept rule still points at the imported proxy; the rule whose
+      // outbound was not imported is dropped; the private fallback remains.
+      expect(rules, hasLength(2));
+      expect((rules.first! as Map)['outbound'], 'node');
+      expect((rules.first! as Map)['domain_suffix'], <Object?>['kept.example']);
+      expect((rules.last! as Map)['ip_is_private'], true);
     });
 
     test('all four limiter types are recognized as wrappers', () {

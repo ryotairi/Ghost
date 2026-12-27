@@ -619,6 +619,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
           parsed.proxies,
           wrappers: parsed.wrappers,
           wrapperEntryTag: parsed.wrapperEntryTag,
+          routeFinal: parsed.routeFinal,
+          routeRules: parsed.routeRules,
+          routeExtra: parsed.routeExtra,
         );
       }
       if (validateConfig(text, l10n) == null) {
@@ -662,6 +665,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
           parsed.proxies,
           wrappers: parsed.wrappers,
           wrapperEntryTag: parsed.wrapperEntryTag,
+          routeFinal: parsed.routeFinal,
+          routeRules: parsed.routeRules,
+          routeExtra: parsed.routeExtra,
         );
       }
       final String? invalidReason = validateConfig(payload, l10n);
@@ -1095,6 +1101,9 @@ Future<Profile> _fetchUpdatedProfile(
       parsed.proxies,
       wrappers: parsed.wrappers,
       wrapperEntryTag: parsed.wrapperEntryTag,
+      routeFinal: parsed.routeFinal,
+      routeRules: parsed.routeRules,
+      routeExtra: parsed.routeExtra,
     );
   } else {
     final String? reason = validateConfig(payload, l10n);
@@ -1269,6 +1278,9 @@ class _ProfileEditorPageState extends State<_ProfileEditorPage> {
         parsed.proxies,
         wrappers: parsed.wrappers,
         wrapperEntryTag: parsed.wrapperEntryTag,
+        routeFinal: parsed.routeFinal,
+        routeRules: parsed.routeRules,
+        routeExtra: parsed.routeExtra,
       );
       defaultName = parsed.proxies.first.name;
       warnings = List<String>.of(parsed.warnings);

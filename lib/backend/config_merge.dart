@@ -970,10 +970,10 @@ bool _hasPositivePaddingBound(Object? bound) {
 ///   the source's `route.final` when it names a limiter wrapper
 ///   (`bandwidth-limiter`/`connection-limiter`/`traffic-limiter`/
 ///   `rate-limiter`) - the copied chain keeps the limiter in front of the
-///   chosen proxy; (2) the retag of
-///   a source outbound originally tagged 'proxy'; (3) the retag of the
-///   source's `route.final` when that is a string naming a source
-///   outbound tag; (4) otherwise a fresh selector outbound with
+///   chosen proxy; (2) the retag of the source's `route.final` when that is
+///   a string naming a source outbound tag (including `proxy`); (3)
+///   otherwise the retag of a source outbound originally tagged 'proxy';
+///   (4) otherwise a fresh selector outbound with
 ///   `type: selector`, `tag: ghost-prof-<san>`, `outbounds` = the retags
 ///   of all non-envelope entries in original order and `default` = the
 ///   first of them; non-envelope meaning a type outside
@@ -1117,10 +1117,12 @@ bool _hasPositivePaddingBound(Object? bound) {
     }
     if (wrapperEntrySourceTag != null) {
       targetTag = retags[wrapperEntrySourceTag]!;
+    } else if (finalSourceTag != null) {
+      // Honor the profile's explicit entry point (a concrete proxy or a
+      // selector) before falling back to the generated `proxy` selector.
+      targetTag = retags[finalSourceTag]!;
     } else if (retags.containsKey('proxy')) {
       targetTag = retags['proxy']!;
-    } else if (finalSourceTag != null) {
-      targetTag = retags[finalSourceTag]!;
     } else {
       final List<String> nonEnvelopeTags = <String>[
         for (final Map<String, Object?> entry in sourceOutbounds)

@@ -155,15 +155,16 @@ String? serverDescriptionOf(String tag) {
 ///   whatever their type: the picker hides them while the outbound stays
 ///   functional inside the config.
 /// - The offered list prefers the members of the `outbounds` selector
-///   tagged `proxy` (the standard generated profile shape); when absent it
-///   falls back to the selector that `route.final` names. Only members
-///   resolving to a concrete indexed entry are returned, in selector member
-///   order (a repeated member appears once, first-seen position). Limiter
-///   wrappers are then appended in config order when the selector does not
-///   already list them, so they can be picked as servers too.
-/// - A config with NEITHER a `proxy` selector nor a `route.final`-named
-///   selector (custom full configs) returns all concrete entries so
-///   `route.final` can be pointed at any of them.
+///   tagged `proxy` when that selector is the config's effective entry point
+///   (`route.final` absent/`proxy`, or a limiter chain ending at `proxy`);
+///   otherwise it falls back to the selector that `route.final` names. Only
+///   members resolving to a concrete indexed entry are returned, in selector
+///   member order (a repeated member appears once, first-seen position).
+///   Limiter wrappers are then appended in config order when the selector
+///   does not already list them, so they can be picked as servers too.
+/// - A config with neither an effective `proxy` selector nor a
+///   `route.final`-named selector (custom full configs) returns all concrete
+///   entries so `route.final` can be pointed at any of them.
 /// - A selector carrying no resolvable member at all offers nothing. This
 ///   function never throws.
 List<ProfileServer> serversFromConfig(String rawConfig) {
@@ -176,15 +177,16 @@ List<ProfileServer> serversFromConfig(String rawConfig) {
     return const <ProfileServer>[];
   }
 
-  // The offered grouping: the generated profile's `proxy` selector, else
-  // the selector `route.final` names.
-  Object? selector = _selectorEntry(config['outbounds'], 'proxy');
-  if (selector == null) {
-    final Object? route = config['route'];
-    final Object? finalRaw = route is Map ? route['final'] : null;
-    if (finalRaw is String) {
-      selector = _selectorEntry(config['outbounds'], finalRaw);
-    }
+  // The offered grouping: the generated profile's `proxy` selector only when
+  // it is the effective entry point, else the selector `route.final` names,
+  // else no grouping (offer every concrete leaf).
+  Object? selector;
+  final Object? route = config['route'];
+  final Object? finalRaw = route is Map ? route['final'] : null;
+  if (_proxySelectorIsEntryPoint(config)) {
+    selector = _selectorEntry(config['outbounds'], 'proxy');
+  } else if (finalRaw is String) {
+    selector = _selectorEntry(config['outbounds'], finalRaw);
   }
   if (selector is! Map) {
     // No usable selector: offer the full concrete entry list so a custom
@@ -361,9 +363,11 @@ List<ProfileServer> serversFromConfigCached(String rawConfig) {
 
 /// The concrete server the profile actually runs when its config is merged,
 /// for display purposes: the persisted [selectedServer] when it still
-/// resolves to an offered server, otherwise the selector's own `default`
-/// (what [ensureSelectedServer] leaves untouched), otherwise the first
-/// offered server. Returns null when the config offers no concrete servers.
+/// resolves to an offered server, otherwise the config's route entry (a
+/// concrete/wrapper `route.final` that is offered, or the effective
+/// selector's own `default` - what [ensureSelectedServer] leaves untouched),
+/// otherwise the first offered server. Returns null when the config offers no
+/// concrete servers.
 ///
 /// Display-only, like [serverDisplayTag]: callers that need the raw tag for
 /// selection/persistence must keep using [Profile.selectedServer] directly.
@@ -381,14 +385,19 @@ String? effectiveServerTag(String rawConfig, String selectedServer) {
   final Map<String, Object?>? config = _decodeConfigObject(rawConfig);
   if (config != null) {
     // The same selector serversFromConfig offers: the generated `proxy`
-    // selector, else the one `route.final` names.
-    Object? selector = _selectorEntry(config['outbounds'], 'proxy');
-    if (selector == null) {
-      final Object? route = config['route'];
-      final Object? finalRaw = route is Map ? route['final'] : null;
-      if (finalRaw is String) {
-        selector = _selectorEntry(config['outbounds'], finalRaw);
+    // selector only when it is the entry point, else the selector
+    // `route.final` names. A concrete/wrapper final is itself the active
+    // entry, so prefer it over a selector that is not on the traffic path.
+    Object? selector;
+    final Object? route = config['route'];
+    final Object? finalRaw = route is Map ? route['final'] : null;
+    if (_proxySelectorIsEntryPoint(config)) {
+      selector = _selectorEntry(config['outbounds'], 'proxy');
+    } else if (finalRaw is String) {
+      if (isOffered(finalRaw)) {
+        return finalRaw;
       }
+      selector = _selectorEntry(config['outbounds'], finalRaw);
     }
     final Object? defaultTag = selector is Map ? selector['default'] : null;
     if (defaultTag is String && isOffered(defaultTag)) {
@@ -402,7 +411,9 @@ String? effectiveServerTag(String rawConfig, String selectedServer) {
 /// or [config] verbatim when the selection cannot (or need not) be applied.
 ///
 /// Emission, in the order the shapes are honored:
-/// - When the `outbounds` selector tagged `proxy` lists the tag, its
+/// - When the config enters through the `outbounds` selector tagged `proxy`
+///   (`route.final` is absent/`proxy`, or names a limiter chain whose
+///   innermost hop is `proxy`) and that selector lists the tag, its
 ///   `default` is set to the tag: the generated profile's selected
 ///   server becomes the engine's default member.
 /// - Otherwise, when `route.final` is a string naming an `outbounds`
@@ -471,12 +482,19 @@ String ensureSelectedServer(String config, {required String selectedServer}) {
       ? List<Object?>.from(rawOutbounds)
       : const <Object?>[];
 
-  // Target 1: the generated profile's `proxy` selector.
+  // Target 1: the generated profile's `proxy` selector, but only when that
+  // selector is actually the config's entry point. With a preserved
+  // `route.final` naming a concrete proxy (or a limiter chain ending at one),
+  // the selector default is not consulted, so writing it would silently not
+  // change traffic; those shapes fall through to the retarget below.
+  final Object? finalRaw = rawRoute is Map ? rawRoute['final'] : null;
   final (int, Map<String, Object?>)? proxyTarget = _indexedSelector(
     outbounds,
     'proxy',
   );
-  if (proxyTarget != null && _selectorContains(proxyTarget.$2, tag)) {
+  if (_proxySelectorIsEntryPoint(root) &&
+      proxyTarget != null &&
+      _selectorContains(proxyTarget.$2, tag)) {
     if (proxyTarget.$2['default'] == tag) {
       return config; // Already carries the selection: byte-identical no-op.
     }
@@ -487,7 +505,6 @@ String ensureSelectedServer(String config, {required String selectedServer}) {
   }
 
   // Target 2: the selector `route.final` names.
-  final Object? finalRaw = rawRoute is Map ? rawRoute['final'] : null;
   if (finalRaw is String) {
     final (int, Map<String, Object?>)? target = _indexedSelector(
       outbounds,
@@ -609,6 +626,39 @@ bool _isWrapperTag(List<Object?> outbounds, String tag) {
   return (innermostIndex, innermost);
 }
 
+/// Whether changing the `default` of the `proxy` selector actually changes
+/// this config's traffic. True when `route.final` is absent/`proxy`, or when
+/// it names a limiter chain whose innermost hop is `proxy`. False for a
+/// preserved `route.final` pointing at a concrete proxy, `direct`, or a
+/// limiter chain ending at a concrete proxy: those selections must rewrite
+/// the config's own `route.final`/innermost wrapper hop instead.
+bool _proxySelectorIsEntryPoint(Map<String, Object?> config) {
+  final Object? route = config['route'];
+  final Object? finalRaw = route is Map ? route['final'] : null;
+  if (finalRaw == null || finalRaw == 'proxy') {
+    return true;
+  }
+  if (finalRaw is! String) {
+    return false;
+  }
+  final Object? rawOutbounds = config['outbounds'];
+  if (rawOutbounds is! List) {
+    return false;
+  }
+  final (int, Map<String, Object?>)? innermost = _innermostWrapper(
+    List<Object?>.from(rawOutbounds),
+    finalRaw,
+  );
+  if (innermost == null) {
+    return false;
+  }
+  final Object? wrapperRoute = innermost.$2['route'];
+  final Object? wrapperFinal = wrapperRoute is Map
+      ? wrapperRoute['final']
+      : null;
+  return wrapperFinal == 'proxy';
+}
+
 /// Resolves which selector tag a startup `PUT /proxies/:selector` call must
 /// target so the running engine's selector - and the selection sing-box's
 /// `cache_file` persists ACROSS restarts - agrees with the profile's
@@ -619,13 +669,14 @@ bool _isWrapperTag(List<Object?> outbounds, String tag) {
 /// is gone, the tag now names an envelope/pseudo type, or it ends with
 /// [hiddenServerTagSuffix]), and the shapes
 /// that need no API call return null; a selection inside the `outbounds`
-/// selector tagged `proxy` (the generated profile shape) returns `proxy`;
-/// otherwise a selection inside the selector `route.final` names returns
-/// that selector's tag; a custom config whose `route.final` points at the
-/// concrete leaf directly (or at a limiter wrapper, whether the wrapper
-/// itself or the leaf beneath it is selected) carries the selection in the
-/// config itself, so no API call is
-/// needed either. Never throws.
+/// selector tagged `proxy` when that selector is the config's effective entry
+/// point (the generated profile shape, including a limiter chain ending at
+/// `proxy`) returns `proxy`; otherwise a selection inside the selector
+/// `route.final` names returns that selector's tag; a custom config whose
+/// `route.final` points at the concrete leaf directly (or at a limiter wrapper
+/// with a concrete innermost hop, whether the wrapper itself or the leaf
+/// beneath it is selected) carries the selection in the config itself, so no
+/// API call is needed either. Never throws.
 String? selectorTagForSelected(String rawConfig, String selectedServer) {
   final String tag = selectedServer.trim();
   if (tag.isEmpty) {
@@ -642,9 +693,12 @@ String? selectorTagForSelected(String rawConfig, String selectedServer) {
     return null;
   }
 
-  // Target 1: the generated profile's `proxy` selector.
+  // Target 1: the generated profile's `proxy` selector, only when it is the
+  // effective entry point (see ensureSelectedServer for the preserved-final
+  // shapes that must take the config-carried route instead).
   final Object? proxySelector = _selectorEntry(config['outbounds'], 'proxy');
-  if (proxySelector is Map<String, Object?> &&
+  if (_proxySelectorIsEntryPoint(config) &&
+      proxySelector is Map<String, Object?> &&
       _selectorContains(proxySelector, tag)) {
     return 'proxy';
   }

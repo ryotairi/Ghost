@@ -80,6 +80,9 @@ class ParseResult {
     required this.warnings,
     this.wrappers = const <ParsedWrapper>[],
     this.wrapperEntryTag,
+    this.routeFinal,
+    this.routeRules = const <Object?>[],
+    this.routeExtra = const <String, Object?>{},
   });
 
   /// Importable proxies, in the order they appear in the content.
@@ -88,6 +91,24 @@ class ParseResult {
   /// Imported limiter wrapper outbounds ([ParsedWrapper]), in content order.
   /// They are routing layers, never selectable servers.
   final List<ParsedWrapper> wrappers;
+
+  /// The raw top-level `route.final` string of a full config, when present.
+  /// [buildSingboxConfig] follows it to the matching imported proxy, endpoint
+  /// or wrapper instead of replacing it with the generated `proxy` selector.
+  /// Null when the content has no string `route.final`.
+  final String? routeFinal;
+
+  /// Raw top-level `route.rules` entries from full configs, in input order.
+  /// [buildSingboxConfig] copies them into the rebuilt route, remapping
+  /// `outbound` tags to the rebuilt tags and dropping rules that reference an
+  /// entry the rebuild does not carry.
+  final List<Object?> routeRules;
+
+  /// Other top-level `route` keys from full configs (`rule_set`,
+  /// `auto_detect_interface`, `default_domain_resolver`, ...), with `final`
+  /// and `rules` handled separately. [buildSingboxConfig] copies them into
+  /// the rebuilt route so rule-set-based rules keep their definitions.
+  final Map<String, Object?> routeExtra;
 
   /// The wrapper tag a full config's top-level `route.final` named, when it
   /// named an imported wrapper; [buildSingboxConfig] uses it to reconstruct
@@ -284,13 +305,19 @@ class _ExtractState {
   final List<ParsedProxy> proxies = <ParsedProxy>[];
   final List<ParsedWrapper> wrappers = <ParsedWrapper>[];
   final List<String> warnings = <String>[];
+  final List<Object?> routeRules = <Object?>[];
+  final Map<String, Object?> routeExtra = <String, Object?>{};
   String? wrapperEntryTag;
+  String? routeFinal;
 
   ParseResult toResult() => ParseResult(
     proxies: proxies,
     warnings: warnings,
     wrappers: wrappers,
     wrapperEntryTag: wrapperEntryTag,
+    routeFinal: routeFinal,
+    routeRules: List<Object?>.unmodifiable(routeRules),
+    routeExtra: Map<String, Object?>.unmodifiable(routeExtra),
   );
 }
 
@@ -492,15 +519,20 @@ Map<String, Object?> buildDefaultDnsSection() {
 /// collected into a top-level `endpoints` array, added after `inbounds`
 /// when at least one exists (key order is irrelevant).
 ///
-/// Imported limiter layers ([wrappers]) are emitted as outbounds between the
-/// proxies and `direct` and chained ABOVE the `proxy` selector: each wrapper
-/// keeps its own type/tuning fields, its `route` is replaced with a single
-/// `final` hop (the next wrapper, or `proxy` for the innermost one), and the
-/// route section's `final` names the outermost wrapper. Wrapper tags are
-/// deduplicated like proxy tags and are never selector members, so they are
-/// not offered as selectable servers. `wrapperEntryTag` (the tag a parsed
-/// config's own `route.final` named) fixes the chain order; without it the
-/// upstream declaration convention is used (last declared = outermost).
+/// Imported limiter layers ([wrappers]) keep their own `route.final` when it
+/// names another imported wrapper, proxy or endpoint: a wrapper can therefore
+/// sit in front of one concrete chain (e.g. `limiter -> vless-hidden ->
+/// jitsi-hidden`) instead of being forced over the `proxy` selector. Its own
+/// `route.rules` are still dropped (only the `final` hop is kept), and an
+/// unresolvable/missing hop falls back to `proxy`. Wrapper tags are
+/// deduplicated like proxy tags and are never selector members. The
+/// top-level `route.final` follows [routeFinal] (or [wrapperEntryTag]) to the
+/// matching imported entry; when neither resolves, the outermost wrapper is
+/// used, else `proxy`. Imported top-level [routeRules] are copied ahead of
+/// the generated private-address rule, with `outbound` tags remapped to the
+/// rebuilt entries; rules that name an entry the rebuild does not carry are
+/// dropped. Other imported route keys ([routeExtra], e.g. `rule_set`) are
+/// copied too; `final`/`rules` are always regenerated.
 ///
 /// A default `dns` section ([buildDefaultDnsSection]) is also included so
 /// domain resolution works on every platform: without one sing-box creates
@@ -520,6 +552,9 @@ String buildSingboxConfig(
   List<ParsedProxy> proxies, {
   List<ParsedWrapper> wrappers = const <ParsedWrapper>[],
   String? wrapperEntryTag,
+  String? routeFinal,
+  List<Object?> routeRules = const <Object?>[],
+  Map<String, Object?> routeExtra = const <String, Object?>{},
   String logLevel = 'info',
   int clashApiPort = defaultClashApiPort,
 }) {
@@ -527,6 +562,10 @@ String buildSingboxConfig(
   final List<Map<String, Object?>> outbounds = <Map<String, Object?>>[];
   final List<Map<String, Object?>> endpoints = <Map<String, Object?>>[];
   final List<String> proxyTags = <String>[];
+  // Original tag -> built tag for every imported entry, so explicit references
+  // (link `detour`, wrapper `route.final`, top-level `route.final`) survive
+  // _uniqueTag renames. First occurrence wins for duplicate source tags.
+  final Map<String, String> importedProxyTags = <String, String>{};
   // A link may carry `detour=<original proxy tag>`. If _uniqueTag renames
   // that proxy, the detour must follow it or sing-box will fail to start.
   final Map<String, String> renamedTags = <String, String>{};
@@ -538,6 +577,7 @@ String buildSingboxConfig(
       requestedTag = '${proxy.type}-${i + 1}';
     }
     final String tag = _uniqueTag(requestedTag, usedTags);
+    importedProxyTags.putIfAbsent(requestedTag, () => tag);
     if (tag != requestedTag) {
       renamedTags[requestedTag] = tag;
     }
@@ -579,12 +619,14 @@ String buildSingboxConfig(
     wrapperEntryTag,
   );
   final List<String> wrapperTags = <String>[];
+  final Map<String, String> importedWrapperTags = <String, String>{};
   for (final ParsedWrapper wrapper in wrapperChain) {
-    String tag = wrapper.tag.trim();
-    if (tag.isEmpty) {
-      tag = wrapper.type;
+    String requestedTag = wrapper.tag.trim();
+    if (requestedTag.isEmpty) {
+      requestedTag = wrapper.type;
     }
-    tag = _uniqueTag(tag, usedTags);
+    final String tag = _uniqueTag(requestedTag, usedTags);
+    importedWrapperTags.putIfAbsent(requestedTag, () => tag);
     usedTags.add(tag);
     wrapperTags.add(tag);
   }
@@ -596,11 +638,17 @@ String buildSingboxConfig(
     );
     outbound['tag'] = wrapperTags[i];
     outbound['type'] = wrapper.type;
-    // Only the hop is kept: user/remote rules could reference tags that the
-    // rebuild renames or drops, and the app owns top-level routing.
-    outbound['route'] = <String, Object?>{
-      'final': i + 1 < wrapperChain.length ? wrapperTags[i + 1] : 'proxy',
-    };
+    // Keep the wrapper's own explicit hop when it names an imported entry.
+    // A limiter in front of a hidden VLESS clone must keep pointing at that
+    // clone; forcing `proxy` here would silently choose another server from
+    // the generated selector. Only the hop is kept - user/remote rules could
+    // reference tags that the rebuild renames or drops.
+    final String? hop = _resolveImportedHop(
+      _wrapperRouteFinal(wrapper.outbound),
+      importedProxyTags,
+      importedWrapperTags,
+    );
+    outbound['route'] = <String, Object?>{'final': hop ?? 'proxy'};
     wrapperOutbounds.add(outbound);
   }
 
@@ -614,6 +662,35 @@ String buildSingboxConfig(
     ...wrapperOutbounds,
     <String, Object?>{'type': 'direct', 'tag': 'direct'},
   ];
+
+  // Follow the parsed config's explicit entry point (route.final) when it
+  // names an imported entry. Replacing it unconditionally with the generated
+  // `proxy` selector was the bug that made a `limiter -> vless-hidden ->
+  // jitsi-hidden` config run a different/random selector member.
+  final String? requestedEntry = routeFinal ?? wrapperEntryTag;
+  final String resolvedEntry = requestedEntry == null
+      ? (wrapperTags.isEmpty ? 'proxy' : wrapperTags.first)
+      : (_resolveImportedHop(
+              requestedEntry,
+              importedProxyTags,
+              importedWrapperTags,
+            ) ??
+            'proxy');
+
+  final List<Object?> importedRules = _sanitizeRouteRules(
+    routeRules,
+    importedProxyTags,
+    importedWrapperTags,
+  );
+  final bool hasPrivateRule = _hasPrivateRule(importedRules);
+  final Map<String, Object?> routeConfig =
+      _copyJsonValue(routeExtra) as Map<String, Object?>;
+  routeConfig['rules'] = <Object?>[
+    ...importedRules,
+    if (!hasPrivateRule)
+      <String, Object?>{'ip_is_private': true, 'outbound': 'direct'},
+  ];
+  routeConfig['final'] = resolvedEntry;
 
   final Map<String, Object?> config = <String, Object?>{
     'log': <String, Object?>{'level': logLevel},
@@ -629,12 +706,7 @@ String buildSingboxConfig(
     // Only added when endpoint proxies were imported, placed directly after
     // `inbounds` for readability (key order is irrelevant).
     if (endpoints.isNotEmpty) 'endpoints': endpoints,
-    'route': <String, Object?>{
-      'rules': <Map<String, Object?>>[
-        <String, Object?>{'ip_is_private': true, 'outbound': 'direct'},
-      ],
-      'final': wrapperTags.isEmpty ? 'proxy' : wrapperTags.first,
-    },
+    'route': routeConfig,
     'dns': buildDefaultDnsSection(),
     'experimental': <String, Object?>{
       'clash_api': <String, Object?>{
@@ -697,6 +769,113 @@ List<ParsedWrapper> _orderWrappers(
     }
   }
   return chain;
+}
+
+/// Maps a source-config hop tag to the rebuilt config's tag.
+///
+/// `proxy` (the generated selector) and `direct` (the generated direct
+/// outbound) are structural and win over a same-named imported entry; every
+/// other tag is looked up among imported wrappers first, then proxies and
+/// endpoints. Returns null when [tag] is null or names nothing imported, so
+/// callers can apply their own fallback.
+String? _resolveImportedHop(
+  String? tag,
+  Map<String, String> importedProxyTags,
+  Map<String, String> importedWrapperTags,
+) {
+  if (tag == null || tag == 'proxy' || tag == 'direct') {
+    return tag;
+  }
+  return importedWrapperTags[tag] ?? importedProxyTags[tag];
+}
+
+/// Copies top-level route rules into a rebuilt config.
+///
+/// Every rule map is deep-copied; a string `outbound` is remapped through
+/// [importedProxyTags]/[importedWrapperTags] (structural `proxy`/`direct`
+/// stay as-is). A rule naming an entry the rebuild does not carry is
+/// dropped rather than emitted with a dangling tag, and a rule whose nested
+/// `rules` list is (or becomes) empty is dropped too. Non-map entries are
+/// skipped.
+List<Object?> _sanitizeRouteRules(
+  List<Object?> rules,
+  Map<String, String> importedProxyTags,
+  Map<String, String> importedWrapperTags,
+) {
+  final List<Object?> out = <Object?>[];
+  for (final Object? raw in rules) {
+    if (raw is! Map) {
+      continue;
+    }
+    final Map<String, Object?> rule =
+        _copyJsonValue(raw) as Map<String, Object?>;
+    final Object? outbound = rule['outbound'];
+    if (outbound != null) {
+      if (outbound is! String) {
+        continue;
+      }
+      final String? mapped = _resolveImportedHop(
+        outbound,
+        importedProxyTags,
+        importedWrapperTags,
+      );
+      if (mapped == null) {
+        continue;
+      }
+      rule['outbound'] = mapped;
+    }
+    final Object? nested = rule['rules'];
+    if (nested is List) {
+      final List<Object?> sanitized = _sanitizeRouteRules(
+        List<Object?>.from(nested),
+        importedProxyTags,
+        importedWrapperTags,
+      );
+      // An empty logical rule is invalid (and a non-empty one may become
+      // empty after dropping its dangling children): drop the whole rule.
+      if (sanitized.isEmpty) {
+        continue;
+      }
+      rule['rules'] = sanitized;
+    }
+    out.add(rule);
+  }
+  return out;
+}
+
+/// Whether [rules] already contains an `ip_is_private: true` rule, including
+/// inside a logical rule tree. Keeps the generated private-address fallback
+/// from overriding a caller-provided policy.
+bool _hasPrivateRule(List<Object?> rules) {
+  for (final Object? raw in rules) {
+    if (raw is! Map) {
+      continue;
+    }
+    if (raw['ip_is_private'] == true) {
+      return true;
+    }
+    final Object? nested = raw['rules'];
+    if (nested is List && _hasPrivateRule(List<Object?>.from(nested))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Deep-copies a JSON-shaped value so route-rule sanitizing never mutates the
+/// caller's parsed input.
+Object? _copyJsonValue(Object? value) {
+  if (value is Map) {
+    final Map<String, Object?> copy = <String, Object?>{};
+    value.forEach((Object? key, Object? child) {
+      copy[key is String ? key : '$key'] = _copyJsonValue(child);
+    });
+    return copy;
+  }
+  if (value is List) {
+    return <Object?>[for (final Object? child in value) _copyJsonValue(child)];
+  }
+  return value;
 }
 
 /// The string `route.final` of a wrapper outbound, or null.
@@ -812,12 +991,31 @@ void _extractFromJson(Object? decoded, _ExtractState state) {
     state.warnings.add('JSON object has no "outbounds" to import.');
   }
   // A full config names its entry point in `route.final`; when that is an
-  // imported wrapper the limiter chain order comes from it.
+  // imported wrapper the limiter chain order comes from it. The raw value is
+  // kept even when it names a proxy, so [buildSingboxConfig] can preserve the
+  // caller's explicit entry point instead of substituting the `proxy`
+  // selector.
   final Object? route = decoded['route'];
   final Object? finalValue = route is Map ? route['final'] : null;
-  if (finalValue is String &&
-      state.wrappers.any((ParsedWrapper w) => w.tag == finalValue)) {
-    state.wrapperEntryTag = finalValue;
+  if (finalValue is String && finalValue.trim().isNotEmpty) {
+    state.routeFinal = finalValue;
+    if (state.wrappers.any((ParsedWrapper w) => w.tag == finalValue)) {
+      state.wrapperEntryTag = finalValue;
+    }
+  }
+  if (route is Map) {
+    route.forEach((Object? key, Object? value) {
+      if (key == 'final' || key == 'rules') {
+        return;
+      }
+      state.routeExtra[key is String ? key : '$key'] = value;
+    });
+    final Object? rules = route['rules'];
+    if (rules is List) {
+      state.routeRules.addAll(rules);
+    } else if (rules != null) {
+      state.warnings.add('Ignored non-list route.rules.');
+    }
   }
 }
 

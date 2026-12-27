@@ -687,6 +687,8 @@ void main() {
           parsed.proxies,
           wrappers: parsed.wrappers,
           wrapperEntryTag: parsed.wrapperEntryTag,
+          routeFinal: parsed.routeFinal,
+          routeRules: parsed.routeRules,
         ),
         updatedAt: DateTime(2026),
       );
@@ -711,7 +713,7 @@ void main() {
           entries.firstWhere((Map<String, Object?> item) => item['tag'] == tag);
       // The wrapper's own hop follows the retag instead of dangling.
       expect(entry('ghost-prof-profile-b-bw')['route'], <String, Object?>{
-        'final': 'ghost-prof-profile-b-proxy',
+        'final': 'ghost-prof-profile-b-node',
       });
       // The retagged generated selector and its member are present.
       expect(entry('ghost-prof-profile-b-proxy')['type'], 'selector');

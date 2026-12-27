@@ -415,6 +415,20 @@ void main() {
       );
     });
 
+    test('offers the selector route.final actually enters through', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"selector","tag":"picks","outbounds":["beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"}],'
+          '"route":{"final":"picks"}}';
+      expect(
+        serversFromConfig(config).map((ProfileServer server) => server.tag),
+        <String>['beta-node'],
+      );
+    });
+
     test('limiter wrappers are offered after the selector members', () {
       const String config =
           '{"outbounds":['
@@ -560,6 +574,44 @@ void main() {
       const String doubleMarker = 'A?serverDescription=x?serverDescription=y';
       expect(serverDisplayTag(doubleMarker), 'A');
       expect(serverDescriptionOf(doubleMarker), isNull);
+    });
+  });
+
+  group('effectiveServerTag', () {
+    test('prefers a persisted offered selection', () {
+      expect(effectiveServerTag(_generatedShape, 'beta-node'), 'beta-node');
+    });
+
+    test('follows a concrete route.final over an unused proxy default', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"],"default":"alpha-node"},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"}],'
+          '"route":{"final":"beta-node"}}';
+      expect(effectiveServerTag(config, ''), 'beta-node');
+    });
+
+    test('follows the selector route.final names', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"selector","tag":"picks","outbounds":["beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"}],'
+          '"route":{"final":"picks"}}';
+      expect(effectiveServerTag(config, ''), 'beta-node');
+    });
+
+    test('shows the limiter wrapper for a concrete inner hop', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"alpha-node"}}],'
+          '"route":{"final":"bw"}}';
+      expect(effectiveServerTag(config, ''), 'bw');
     });
   });
 
@@ -782,6 +834,70 @@ void main() {
       });
     });
 
+    test(
+      'a preserved concrete route.final is retargeted, not the selector',
+      () {
+        const String generated =
+            '{"outbounds":['
+            '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+            '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+            '{"type":"trojan","tag":"beta-node","server":"b.example"},'
+            '{"type":"direct","tag":"direct"}],'
+            '"route":{"final":"alpha-node"}}';
+
+        final String merged = ensureSelectedServer(
+          generated,
+          selectedServer: 'beta-node',
+        );
+        expect((_decode(merged)['route']! as Map)['final'], 'beta-node');
+        // The proxy selector is not on the traffic path, so its default stays
+        // untouched and the live engine needs a config-carried route change.
+        expect(_outbound(merged, 'proxy')['default'], isNull);
+        expect(selectorTagForSelected(generated, 'beta-node'), isNull);
+        expect(
+          ensureSelectedServer(merged, selectedServer: 'beta-node'),
+          merged,
+        );
+      },
+    );
+
+    test('a concrete innermost limiter hop is rewired under the wrapper', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"alpha-node"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+
+      final String merged = ensureSelectedServer(
+        generated,
+        selectedServer: 'beta-node',
+      );
+      final Map<String, Object?> config = _decode(merged);
+      expect((config['route']! as Map)['final'], 'bw');
+      expect(_outbound(merged, 'bw')['route'], <String, Object?>{
+        'final': 'beta-node',
+      });
+      expect(_outbound(merged, 'proxy')['default'], isNull);
+      expect(selectorTagForSelected(generated, 'beta-node'), isNull);
+      expect(ensureSelectedServer(merged, selectedServer: 'beta-node'), merged);
+    });
+
+    test('a limiter chain ending at proxy is still a selector selection', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+
+      expect(selectorTagForSelected(generated, 'beta-node'), 'proxy');
+    });
+
     test('a -hidden tag is never selected (verbatim)', () {
       const String generated =
           '{"outbounds":['
@@ -880,18 +996,22 @@ void main() {
       expect(selectorTagForSelected(_finalSelectorShape, 'beta-node'), 'picks');
     });
 
-    test('the proxy selector wins when both targets carry the tag', () {
-      // Generated shape with a second, route.final-named selector that also
-      // contains the tag: the standard proxy target is never bypassed.
-      const String config =
-          '{"outbounds":['
-          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
-          '{"type":"selector","tag":"picks","outbounds":["beta-node"]},'
-          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
-          '{"type":"trojan","tag":"beta-node","server":"b.example"}],'
-          '"route":{"final":"picks"}}';
-      expect(selectorTagForSelected(config, 'beta-node'), 'proxy');
-    });
+    test(
+      'the selector route.final names wins over an unused proxy selector',
+      () {
+        // Generated shape with a second, route.final-named selector that also
+        // contains the tag: the proxy selector is not on the traffic path, so
+        // the live selector to update is the one route.final actually names.
+        const String config =
+            '{"outbounds":['
+            '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+            '{"type":"selector","tag":"picks","outbounds":["beta-node"]},'
+            '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+            '{"type":"trojan","tag":"beta-node","server":"b.example"}],'
+            '"route":{"final":"picks"}}';
+        expect(selectorTagForSelected(config, 'beta-node'), 'picks');
+      },
+    );
 
     test('a custom route.final-to-leaf selection needs no API call (null)', () {
       // route.final points at the concrete leaf itself: the config already
