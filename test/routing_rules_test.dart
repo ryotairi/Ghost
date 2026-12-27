@@ -210,6 +210,25 @@ void main() {
       expect(_rulesOf(result)[1]['outbound'], 'direct');
     });
 
+    test('a proxy rule targets the limiter wrapper route.final names', () {
+      const String limited =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["node"]},'
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global",'
+          '"route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"rules":[],"final":"bw"}}';
+
+      final String result = ensureUserRouteRules(limited, const <RoutingRule>[
+        _exampleRule,
+      ]);
+
+      // The rule stays beneath the limiter layer like the default route.
+      expect(_rulesOf(result).first['outbound'], 'bw');
+      expect((_decode(result)['route']! as Map)['final'], 'bw');
+    });
+
     test('a direct rule uses the profile direct outbound when present', () {
       final String result = ensureUserRouteRules(
         _subscriptionConfig,
@@ -651,6 +670,55 @@ void main() {
         Map<String, Object?>.from(outbounds[3] as Map)['tag'],
         'ghost-prof-profile-c-node-b',
       );
+    });
+
+    test('a limiter source is injected and reached at its wrapper', () {
+      final ParseResult parsed = parseSubscriptionContent(
+        '{"outbounds":['
+        '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+        '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","speed":"1MB",'
+        '"route":{"final":"node"}}'
+        '],"route":{"final":"bw"}}',
+      );
+      final Profile limiterProfile = Profile(
+        id: 'profile-b',
+        name: 'B',
+        rawConfig: buildSingboxConfig(
+          parsed.proxies,
+          wrappers: parsed.wrappers,
+          wrapperEntryTag: parsed.wrapperEntryTag,
+        ),
+        updatedAt: DateTime(2026),
+      );
+
+      final (
+        String config,
+        Map<String, String> tags,
+      ) = injectRouteProfileOutbounds(
+        _subscriptionConfig,
+        profiles: <Profile>[limiterProfile],
+        activeProfileId: 'profile-a',
+        rules: const <RoutingRule>[RoutingRule(profileId: 'profile-b')],
+      );
+
+      // The rule reaches the copied limiter, not the selector behind it.
+      expect(tags, <String, String>{'profile-b': 'ghost-prof-profile-b-bw'});
+      final List<Map<String, Object?>> entries =
+          (_decode(config)['outbounds']! as List<Object?>)
+              .map((Object? entry) => Map<String, Object?>.from(entry! as Map))
+              .toList();
+      Map<String, Object?> entry(String tag) =>
+          entries.firstWhere((Map<String, Object?> item) => item['tag'] == tag);
+      // The wrapper's own hop follows the retag instead of dangling.
+      expect(entry('ghost-prof-profile-b-bw')['route'], <String, Object?>{
+        'final': 'ghost-prof-profile-b-proxy',
+      });
+      // The retagged generated selector and its member are present.
+      expect(entry('ghost-prof-profile-b-proxy')['type'], 'selector');
+      expect(entry('ghost-prof-profile-b-proxy')['outbounds'], <Object?>[
+        'ghost-prof-profile-b-node',
+      ]);
+      expect(entry('ghost-prof-profile-b-node')['server'], 'a.example.com');
     });
 
     test('a colliding tag skips the whole profile (rules fall back)', () {

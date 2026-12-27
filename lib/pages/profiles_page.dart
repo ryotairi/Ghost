@@ -615,7 +615,11 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
       if (parsed.proxies.isNotEmpty) {
         _pendingWarnings = List<String>.of(parsed.warnings);
         _defaultName = parsed.proxies.first.name;
-        return buildSingboxConfig(parsed.proxies);
+        return buildSingboxConfig(
+          parsed.proxies,
+          wrappers: parsed.wrappers,
+          wrapperEntryTag: parsed.wrapperEntryTag,
+        );
       }
       if (validateConfig(text, l10n) == null) {
         _pendingWarnings = List<String>.of(parsed.warnings);
@@ -654,7 +658,11 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         // directive) names the subscription better than an arbitrary first
         // server, so prefer it when the field was left empty.
         _defaultName = _preferredName(parsed.proxies.first.name);
-        return buildSingboxConfig(parsed.proxies);
+        return buildSingboxConfig(
+          parsed.proxies,
+          wrappers: parsed.wrappers,
+          wrapperEntryTag: parsed.wrapperEntryTag,
+        );
       }
       final String? invalidReason = validateConfig(payload, l10n);
       if (invalidReason != null) {
@@ -1083,7 +1091,11 @@ Future<Profile> _fetchUpdatedProfile(
   final ParseResult parsed = parseSubscriptionContent(payload);
   String rawConfig = payload;
   if (parsed.proxies.isNotEmpty) {
-    rawConfig = buildSingboxConfig(parsed.proxies);
+    rawConfig = buildSingboxConfig(
+      parsed.proxies,
+      wrappers: parsed.wrappers,
+      wrapperEntryTag: parsed.wrapperEntryTag,
+    );
   } else {
     final String? reason = validateConfig(payload, l10n);
     if (reason != null) {
@@ -1253,7 +1265,11 @@ class _ProfileEditorPageState extends State<_ProfileEditorPage> {
         });
         return;
       }
-      rawConfig = buildSingboxConfig(parsed.proxies);
+      rawConfig = buildSingboxConfig(
+        parsed.proxies,
+        wrappers: parsed.wrappers,
+        wrapperEntryTag: parsed.wrapperEntryTag,
+      );
       defaultName = parsed.proxies.first.name;
       warnings = List<String>.of(parsed.warnings);
     }

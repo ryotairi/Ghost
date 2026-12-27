@@ -189,6 +189,51 @@ void main() {
       expect(tls['server_name'], 's.example.com');
       expect(tls.containsKey('reality'), isFalse);
     });
+
+    test('vless detour query parameter is imported', () {
+      final ParseResult result = parseSubscriptionContent(
+        'vless://uuid@v.example.com:443?type=xhttp&detour=jitsi-out#V',
+      );
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      expect(result.proxies.single.outbound['detour'], 'jitsi-out');
+    });
+  });
+
+  test('buildSingboxConfig follows detour tags through renames', () {
+    final ParseResult parsed = parseSubscriptionContent(
+      'ghost://${base64Url.encode(utf8.encode(jsonEncode(<String, Object?>{
+        'outbounds': <Object?>[
+          <String, Object?>{
+            'type': 'vless',
+            'tag': 'A',
+            'server': 'a.example.com',
+            'server_port': 443,
+            'uuid': 'u',
+            'detour': 'proxy',
+          },
+          <String, Object?>{
+            'type': 'jitsi',
+            'tag': 'proxy',
+            'room_url': 'https://meet.example.com/r',
+          },
+        ],
+      }))).replaceAll('=', '')}',
+    );
+
+    final Map<String, Object?> config = jsonDecode(
+      buildSingboxConfig(parsed.proxies),
+    ) as Map<String, Object?>;
+    final List<Object?> outbounds = config['outbounds']! as List<Object?>;
+    final Map<String, Object?> vless = outbounds
+        .cast<Map<String, Object?>>()
+        .firstWhere((outbound) => outbound['tag'] == 'A');
+    final Map<String, Object?> jitsi = outbounds
+        .cast<Map<String, Object?>>()
+        .firstWhere((outbound) => outbound['type'] == 'jitsi');
+    expect(jitsi['tag'], 'proxy-2');
+    expect(vless['detour'], 'proxy-2');
   });
 
   test('trojan with ws transport maps transport and tls', () {
@@ -984,6 +1029,172 @@ void main() {
 
       expect(result.proxies, isEmpty);
       expect(result.warnings.any((String w) => w.contains('ghost')), isTrue);
+    });
+  });
+
+  group('limiter wrapper outbounds', () {
+    const String configWithLimiter =
+        '{"outbounds":['
+        '{"type":"direct","tag":"direct"},'
+        '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+        '{"type":"bandwidth-limiter","tag":"bw","strategy":"global",'
+        '"mode":"bidirectional","speed":"2MB",'
+        '"route":{"rules":[],"final":"node"}}'
+        '],"route":{"final":"bw"}}';
+
+    test('a limiter is imported as a wrapper, not as a proxy', () {
+      final ParseResult result = parseSubscriptionContent(configWithLimiter);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(1));
+      expect(result.proxies.single.type, 'vless');
+      expect(result.wrappers, hasLength(1));
+      final ParsedWrapper wrapper = result.wrappers.single;
+      expect(wrapper.type, 'bandwidth-limiter');
+      expect(wrapper.tag, 'bw');
+      expect(wrapper.outbound['speed'], '2MB');
+      expect(result.wrapperEntryTag, 'bw');
+    });
+
+    test('the built config chains the limiter above the proxy selector', () {
+      final ParseResult parsed = parseSubscriptionContent(configWithLimiter);
+      final String built = buildSingboxConfig(
+        parsed.proxies,
+        wrappers: parsed.wrappers,
+        wrapperEntryTag: parsed.wrapperEntryTag,
+      );
+      final Map<String, Object?> config =
+          jsonDecode(built) as Map<String, Object?>;
+      final List<Object?> outbounds = config['outbounds']! as List<Object?>;
+
+      final Map<String, Object?> selector =
+          outbounds.first! as Map<String, Object?>;
+      expect(selector['type'], 'selector');
+      expect(selector['outbounds'], <Object?>['node']);
+
+      final Map<String, Object?> wrapper = outbounds
+          .map((Object? entry) => Map<String, Object?>.from(entry! as Map))
+          .firstWhere((Map<String, Object?> entry) => entry['tag'] == 'bw');
+      expect(wrapper['type'], 'bandwidth-limiter');
+      expect(wrapper['strategy'], 'global');
+      expect(wrapper['mode'], 'bidirectional');
+      expect(wrapper['speed'], '2MB');
+      // The wrapper's own route is rebuilt down to the single hop.
+      expect(wrapper['route'], <String, Object?>{'final': 'proxy'});
+      // The limiter is never a selector member / selectable server.
+      expect(selector['outbounds'], isNot(contains('bw')));
+      // The route section enters through the limiter.
+      expect((config['route']! as Map)['final'], 'bw');
+    });
+
+    test('a full config keeps its declared limiter chain order', () {
+      const String multi =
+          '{"outbounds":['
+          '{"type":"direct","tag":"direct"},'
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+          '{"type":"bandwidth-limiter","tag":"bidirectional","strategy":"global",'
+          '"mode":"bidirectional","speed":"5MB","route":{"final":"direct"}},'
+          '{"type":"bandwidth-limiter","tag":"upload","strategy":"global",'
+          '"mode":"upload","speed":"3MB","route":{"final":"bidirectional"}},'
+          '{"type":"bandwidth-limiter","tag":"download","strategy":"global",'
+          '"mode":"download","speed":"3MB","route":{"final":"upload"}}'
+          '],"route":{"final":"download"}}';
+
+      final ParseResult parsed = parseSubscriptionContent(multi);
+      expect(parsed.wrappers.map((ParsedWrapper w) => w.tag), <String>[
+        'bidirectional',
+        'upload',
+        'download',
+      ]);
+      expect(parsed.wrapperEntryTag, 'download');
+
+      final String built = buildSingboxConfig(
+        parsed.proxies,
+        wrappers: parsed.wrappers,
+        wrapperEntryTag: parsed.wrapperEntryTag,
+      );
+      final Map<String, Object?> config =
+          jsonDecode(built) as Map<String, Object?>;
+      Map<String, Object?> wrapper(String tag) => (config['outbounds']! as List)
+          .map((Object? entry) => Map<String, Object?>.from(entry! as Map))
+          .firstWhere((Map<String, Object?> entry) => entry['tag'] == tag);
+
+      expect((config['route']! as Map)['final'], 'download');
+      expect(wrapper('download')['route'], <String, Object?>{
+        'final': 'upload',
+      });
+      expect(wrapper('upload')['route'], <String, Object?>{
+        'final': 'bidirectional',
+      });
+      expect(wrapper('bidirectional')['route'], <String, Object?>{
+        'final': 'proxy',
+      });
+
+      // The generated config re-imports into the same structure.
+      final ParseResult again = parseSubscriptionContent(built);
+      expect(again.wrappers, hasLength(3));
+      expect(again.wrapperEntryTag, 'download');
+      expect(
+        buildSingboxConfig(
+          again.proxies,
+          wrappers: again.wrappers,
+          wrapperEntryTag: again.wrapperEntryTag,
+        ),
+        built,
+      );
+    });
+
+    test('wrapper route rules are dropped with a warning', () {
+      const String withRules =
+          '{"outbounds":['
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+          '{"type":"connection-limiter","tag":"conn","strategy":"global","count":10,'
+          '"route":{"rules":[{"domain":["blocked.example"],"outbound":"node"}],'
+          '"final":"node"}}'
+          '],"route":{"final":"conn"}}';
+
+      final ParseResult parsed = parseSubscriptionContent(withRules);
+      expect(parsed.wrappers, hasLength(1));
+      expect(
+        parsed.warnings.any(
+          (String w) => w.contains('route rules are not imported'),
+        ),
+        isTrue,
+      );
+
+      final String built = buildSingboxConfig(
+        parsed.proxies,
+        wrappers: parsed.wrappers,
+        wrapperEntryTag: parsed.wrapperEntryTag,
+      );
+      final Map<String, Object?> wrapper =
+          (jsonDecode(built)['outbounds'] as List)
+              .map((Object? entry) => Map<String, Object?>.from(entry! as Map))
+              .firstWhere(
+                (Map<String, Object?> entry) => entry['tag'] == 'conn',
+              );
+      expect(wrapper['route'], <String, Object?>{'final': 'proxy'});
+    });
+
+    test('all four limiter types are recognized as wrappers', () {
+      const String all =
+          '{"outbounds":['
+          '{"type":"vless","tag":"node","server":"a.example.com","server_port":443,"uuid":"u"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","speed":"1MB","route":{"final":"node"}},'
+          '{"type":"connection-limiter","tag":"cc","strategy":"global","count":1,"route":{"final":"node"}},'
+          '{"type":"traffic-limiter","tag":"tb","strategy":"global","total":"1GB","route":{"final":"node"}},'
+          '{"type":"rate-limiter","tag":"rl","strategy":"global","count":1,"interval":"1s","route":{"final":"node"}}'
+          '],"route":{"final":"bw"}}';
+
+      final ParseResult parsed = parseSubscriptionContent(all);
+      expect(parsed.warnings, isEmpty);
+      expect(parsed.wrappers.map((ParsedWrapper w) => w.type), <String>[
+        'bandwidth-limiter',
+        'connection-limiter',
+        'traffic-limiter',
+        'rate-limiter',
+      ]);
+      expect(parsed.proxies, hasLength(1));
     });
   });
 

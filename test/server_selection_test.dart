@@ -415,6 +415,36 @@ void main() {
       );
     });
 
+    test('limiter wrappers are offered after the selector members', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+      expect(
+        serversFromConfig(config).map((ProfileServer server) => server.tag),
+        <String>['alpha-node', 'bw'],
+      );
+    });
+
+    test('tags ending with -hidden are never offered', () {
+      const String config =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","alpha-hidden","bw-hidden"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"vless","tag":"alpha-hidden","server":"h.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw-hidden","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+      expect(
+        serversFromConfig(config).map((ProfileServer server) => server.tag),
+        <String>['alpha-node', 'bw'],
+      );
+    });
+
     test('members not resolving to a concrete entry are skipped', () {
       const String config =
           '{"outbounds":['
@@ -670,6 +700,107 @@ void main() {
       );
     });
 
+    test('a limiter chain keeps route.final and rewires its innermost hop', () {
+      const String custom =
+          '{"outbounds":['
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"vless","tag":"beta-node","server":"b.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"alpha-node"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+      final String merged = ensureSelectedServer(
+        custom,
+        selectedServer: 'beta-node',
+      );
+      final Map<String, Object?> config = _decode(merged);
+      expect((config['route']! as Map)['final'], 'bw');
+      expect(_outbound(merged, 'bw')['route'], <String, Object?>{
+        'final': 'beta-node',
+      });
+      // Idempotent.
+      expect(ensureSelectedServer(merged, selectedServer: 'beta-node'), merged);
+    });
+
+    test('an already-correct innermost limiter hop is a no-op', () {
+      const String custom =
+          '{"outbounds":['
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"rate-limiter","tag":"rl","strategy":"global","route":{"final":"alpha-node"}}],'
+          '"route":{"final":"rl"}}';
+      expect(
+        ensureSelectedServer(custom, selectedServer: 'alpha-node'),
+        custom,
+      );
+    });
+
+    test('selecting a limiter wrapper repoints route.final at it', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"rate-limiter","tag":"rl","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+
+      final String merged = ensureSelectedServer(
+        generated,
+        selectedServer: 'rl',
+      );
+      final Map<String, Object?> config = _decode(merged);
+      expect((config['route']! as Map)['final'], 'rl');
+      // The wrapper chain itself is untouched and the proxy selector keeps
+      // its members.
+      expect(_outbound(merged, 'rl')['route'], <String, Object?>{
+        'final': 'proxy',
+      });
+      expect(_outbound(merged, 'proxy')['outbounds'], <Object?>['alpha-node']);
+      // Idempotent.
+      expect(ensureSelectedServer(merged, selectedServer: 'rl'), merged);
+    });
+
+    test('a proxy selection under a limiter goes into the proxy selector', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","beta-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"trojan","tag":"beta-node","server":"b.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+
+      final String merged = ensureSelectedServer(
+        generated,
+        selectedServer: 'beta-node',
+      );
+      final Map<String, Object?> config = _decode(merged);
+      // route.final keeps the limiter; the choice is the selector default.
+      expect((config['route']! as Map)['final'], 'bw');
+      expect(_outbound(merged, 'proxy')['default'], 'beta-node');
+      expect(_outbound(merged, 'bw')['route'], <String, Object?>{
+        'final': 'proxy',
+      });
+    });
+
+    test('a -hidden tag is never selected (verbatim)', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node","ghost-hidden"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"vless","tag":"ghost-hidden","server":"h.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw-hidden","strategy":"global","route":{"final":"proxy"}}],'
+          '"route":{"final":"alpha-node"}}';
+
+      expect(
+        ensureSelectedServer(generated, selectedServer: 'ghost-hidden'),
+        generated,
+      );
+      expect(
+        ensureSelectedServer(generated, selectedServer: 'bw-hidden'),
+        generated,
+      );
+    });
+
     test('empty/blank selections and malformed input are verbatim', () {
       expect(
         ensureSelectedServer(_generatedShape, selectedServer: ''),
@@ -904,4 +1035,89 @@ void main() {
       });
     },
   );
+
+  group('delayProbeTagForServer', () {
+    test('concrete outbounds and unparsable configs resolve to themselves', () {
+      expect(
+        delayProbeTagForServer(_generatedShape, 'alpha-node'),
+        'alpha-node',
+      );
+      expect(delayProbeTagForServer('not json', 'whatever'), 'whatever');
+      expect(delayProbeTagForServer('{}', 'missing'), 'missing');
+    });
+
+    test('a wrapper probes the first non-wrapper hop of its chain', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"bw"}}';
+      expect(delayProbeTagForServer(generated, 'bw'), 'proxy');
+
+      const String chained =
+          '{"outbounds":['
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"bandwidth-limiter","tag":"outer","strategy":"global","route":{"final":"inner"}},'
+          '{"type":"bandwidth-limiter","tag":"inner","strategy":"global","route":{"final":"alpha-node"}}],'
+          '"route":{"final":"outer"}}';
+      expect(delayProbeTagForServer(chained, 'outer'), 'alpha-node');
+      expect(delayProbeTagForServer(chained, 'inner'), 'alpha-node');
+
+      const String toDirect =
+          '{"outbounds":['
+          '{"type":"rate-limiter","tag":"rl","strategy":"global","route":{"final":"direct"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"rl"}}';
+      expect(delayProbeTagForServer(toDirect, 'rl'), 'direct');
+    });
+
+    test('unresolvable chains return null instead of a crash', () {
+      const String missingHop =
+          '{"outbounds":['
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"gone"}}],'
+          '"route":{"final":"bw"}}';
+      expect(delayProbeTagForServer(missingHop, 'bw'), isNull);
+
+      const String noFinal =
+          '{"outbounds":['
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global"}],'
+          '"route":{"final":"bw"}}';
+      expect(delayProbeTagForServer(noFinal, 'bw'), isNull);
+
+      const String cycle =
+          '{"outbounds":['
+          '{"type":"bandwidth-limiter","tag":"a","strategy":"global","route":{"final":"b"}},'
+          '{"type":"bandwidth-limiter","tag":"b","strategy":"global","route":{"final":"a"}}],'
+          '"route":{"final":"a"}}';
+      expect(delayProbeTagForServer(cycle, 'a'), isNull);
+
+      const String toBlock =
+          '{"outbounds":['
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global","route":{"final":"block"}},'
+          '{"type":"block","tag":"block"}],'
+          '"route":{"final":"bw"}}';
+      expect(delayProbeTagForServer(toBlock, 'bw'), isNull);
+    });
+
+    test('the batched variant decodes once and matches the single lookup', () {
+      const String generated =
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["alpha-node"]},'
+          '{"type":"vless","tag":"alpha-node","server":"a.example"},'
+          '{"type":"connection-limiter","tag":"cc","strategy":"global","route":{"final":"proxy"}},'
+          '{"type":"direct","tag":"direct"}],'
+          '"route":{"final":"cc"}}';
+      final Map<String, String?> probes = delayProbeTagsForServers(
+        generated,
+        <String>['alpha-node', 'cc', 'missing'],
+      );
+      expect(probes, <String, String?>{
+        'alpha-node': 'alpha-node',
+        'cc': 'proxy',
+        'missing': 'missing',
+      });
+    });
+  });
 }

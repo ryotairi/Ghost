@@ -13,12 +13,23 @@ import 'server_selection.dart';
 import 'singbox_process.dart';
 import 'vpn_service_bridge.dart';
 
+/// Result reported when a limiter wrapper's chain has no testable hop
+/// (see [delayProbeTagForServer]): the UI only renders the failure state.
+const DelayResult _untestableDelay = DelayResult(
+  success: false,
+  message: 'This layer has no testable outbound behind it.',
+);
+
 /// Runs a short-lived sing-box engine for OFFLINE server tests.
 ///
 /// The engine is not a tunnel: it is started in proxy mode with no inbounds
 /// (see [buildServerProbeConfig]), and only its Clash API is used to issue
 /// the same `/proxies/<tag>/delay` requests the connected dashboard already
-/// uses. Implementations own exactly one engine lifecycle per [start].
+/// uses. Limiter wrapper tags are redirected to the first testable hop of
+/// their chain ([delayProbeTagForServer]): a direct delay probe would dial
+/// the limiter without the inbound flow metadata its strategy reads, which
+/// can crash the engine. Implementations own exactly one engine lifecycle
+/// per [start].
 abstract class ServerProbeEngine {
   /// Starts an engine with [config] (already probe-shaped).
   Future<void> start(String config);
@@ -253,6 +264,18 @@ class ServerProbeRunner {
       final int workers = servers.length < concurrency
           ? servers.length
           : concurrency;
+      // Limiter wrappers cannot be delay-tested directly (see
+      // [delayProbeTagForServer]); probe the first testable hop of each
+      // wrapper's chain but report the result under the row's own tag. The
+      // persisted selection is applied first so the chain matches the probe
+      // engine's config.
+      final Map<String, String?> probeTags = delayProbeTagsForServers(
+        ensureSelectedServer(
+          profile.rawConfig,
+          selectedServer: profile.selectedServer,
+        ),
+        servers.map((ProfileServer server) => server.tag),
+      );
       await Future.wait(<Future<void>>[
         for (int offset = 0; offset < workers; offset++)
           _measureQueue(
@@ -262,6 +285,7 @@ class ServerProbeRunner {
             delayTestUrl,
             generation,
             onResult,
+            probeTags,
           ),
       ]);
     } finally {
@@ -313,17 +337,18 @@ class ServerProbeRunner {
     String delayTestUrl,
     int generation,
     void Function(String tag, DelayResult result) onResult,
+    Map<String, String?> probeTags,
   ) async {
     for (int index = offset; index < queue.length; index += concurrency) {
       if (generation != _generation) {
         return;
       }
       final String tag = queue[index].tag;
+      final String? probeTag = probeTags[tag];
       try {
-        final DelayResult result = await client.getProxyDelay(
-          tag,
-          url: delayTestUrl,
-        );
+        final DelayResult result = probeTag == null
+            ? _untestableDelay
+            : await client.getProxyDelay(probeTag, url: delayTestUrl);
         if (generation != _generation) {
           return;
         }

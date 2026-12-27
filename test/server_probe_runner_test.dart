@@ -128,6 +128,48 @@ void main() {
     expect(runner.isProbing, isFalse);
   });
 
+  test('a limiter wrapper is probed through its first testable hop', () async {
+    final _FakeEngine engine = _FakeEngine();
+    final _FakeClashClient client = _FakeClashClient()
+      ..results['a'] = const DelayResult(success: true, delayMs: 30)
+      ..results['proxy'] = const DelayResult(success: true, delayMs: 55);
+    final ServerProbeRunner runner = ServerProbeRunner(
+      engineFactory: () => engine,
+      clientFactory: (String url, String? s) => client,
+    );
+    final Profile profile = Profile(
+      id: 'p2',
+      name: 'Wrapped',
+      rawConfig:
+          '{"outbounds":['
+          '{"type":"selector","tag":"proxy","outbounds":["a"]},'
+          '{"type":"vless","tag":"a","server":"a.example","port":443},'
+          '{"type":"bandwidth-limiter","tag":"bw","strategy":"global",'
+          '"route":{"final":"proxy"}}],'
+          '"route":{"final":"bw"}}',
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    final Map<String, DelayResult> measured = <String, DelayResult>{};
+
+    await runner.run(
+      profile: profile,
+      servers: const <ProfileServer>[
+        ProfileServer(tag: 'a', type: 'vless'),
+        ProfileServer(tag: 'bw', type: 'bandwidth-limiter'),
+      ],
+      delayTestUrl: 'https://example.com/204',
+      onResult: (String tag, DelayResult result) => measured[tag] = result,
+    );
+
+    // The wrapper itself is never sent to /proxies/<tag>/delay (the engine
+    // would crash on the missing flow metadata); its chain's hop is.
+    expect(client.delayTags, isNot(contains('bw')));
+    expect(client.delayTags, containsAll(<String>['a', 'proxy']));
+    expect(measured['a']?.delayMs, 30);
+    expect(measured['bw']?.delayMs, 55);
+    expect(measured['bw']?.success, isTrue);
+  });
+
   test('per-server failures become failed DelayResults', () async {
     final _FakeEngine engine = _FakeEngine();
     final _FakeClashClient client = _FakeClashClient();

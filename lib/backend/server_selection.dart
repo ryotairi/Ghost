@@ -23,11 +23,12 @@ import 'dart:convert';
 /// whose target already carries the selection is a byte-identical
 /// no-op.
 
-/// Outbound/endpoint entry types that are routing envelopes or fixed-behavior
-/// pseudo targets rather than selectable concrete servers: `selector`/
-/// `urltest` are groups, `direct`/`block`/`dns`/`reject` are pseudo
-/// outbound types. Everything else - proxy protocols, and `warp`/`masque`
-/// entries too - is a selectable leaf.
+/// Outbound/endpoint entry types that are NOT selectable servers:
+/// `selector`/`urltest` are groups, `direct`/`block`/`dns`/`reject` are
+/// pseudo outbound types. Everything else - proxy protocols, `warp`/`masque`
+/// entries, and the sing-box-extended limiter layers - is a selectable leaf:
+/// limiter wrappers are offered as servers and selected by pointing
+/// `route.final` at them.
 const Set<String> _nonSelectableTypes = <String>{
   'selector',
   'urltest',
@@ -36,6 +37,27 @@ const Set<String> _nonSelectableTypes = <String>{
   'dns',
   'reject',
 };
+
+/// sing-box-extended limiter outbound types: routing wrappers whose own
+/// `route.final` names the next hop. They ARE offered as servers (selecting
+/// one repoints `route.final` at it); when a real proxy is selected instead,
+/// the selection is applied INSIDE the chain so the limiter stays in front
+/// (see [ensureSelectedServer]).
+const Set<String> _wrapperTypes = <String>{
+  'bandwidth-limiter',
+  'connection-limiter',
+  'traffic-limiter',
+  'rate-limiter',
+};
+
+/// Suffix marking a server tag the picker must hide: entries whose tag ends
+/// with this suffix are never offered as servers and never selected by tag
+/// (an outbound with such a tag stays fully functional in the config).
+const String hiddenServerTagSuffix = '-hidden';
+
+/// Whether [tag] carries the hidden-server suffix ([hiddenServerTagSuffix]).
+bool isHiddenServerTag(String tag) =>
+    tag.trim().endsWith(hiddenServerTagSuffix);
 
 /// One selectable server entry of a profile config: the [tag] of a concrete
 /// outbound/endpoint (never a selector/urltest or pseudo type) and that
@@ -127,13 +149,18 @@ String? serverDescriptionOf(String tag) {
 ///   outbounds), in their original order, deduped by tag (first occurrence
 ///   wins). Envelope/pseudo types ([_nonSelectableTypes]) are excluded, so
 ///   a config's own selectors/groups and its direct/block/dns/reject
-///   targets are never offered. `masque` and `warp` entries present in a
-///   config are real selectable leaves here.
+///   targets are never offered. `masque`, `warp` and the sing-box-extended
+///   limiter layers are selectable leaves here.
+/// - Tags ending with [hiddenServerTagSuffix] (`-hidden`) are never offered,
+///   whatever their type: the picker hides them while the outbound stays
+///   functional inside the config.
 /// - The offered list prefers the members of the `outbounds` selector
 ///   tagged `proxy` (the standard generated profile shape); when absent it
 ///   falls back to the selector that `route.final` names. Only members
 ///   resolving to a concrete indexed entry are returned, in selector member
-///   order (a repeated member appears once, first-seen position).
+///   order (a repeated member appears once, first-seen position). Limiter
+///   wrappers are then appended in config order when the selector does not
+///   already list them, so they can be picked as servers too.
 /// - A config with NEITHER a `proxy` selector nor a `route.final`-named
 ///   selector (custom full configs) returns all concrete entries so
 ///   `route.final` can be pointed at any of them.
@@ -179,7 +206,115 @@ List<ProfileServer> serversFromConfig(String rawConfig) {
     }
     servers.add(ProfileServer(tag: member, type: leaves[member]!));
   }
+  // Limiter wrappers sit above the selector rather than inside it; offer
+  // them after its members so they can be picked as the server too.
+  for (final MapEntry<String, String> leaf in leaves.entries) {
+    if (_wrapperTypes.contains(leaf.value) && seen.add(leaf.key)) {
+      servers.add(ProfileServer(tag: leaf.key, type: leaf.value));
+    }
+  }
   return servers;
+}
+
+/// Returns the tag the Clash API latency probe must target for [tag].
+///
+/// Limiter wrapper outbounds ([_wrapperTypes]) cannot be URL-tested
+/// directly: their dial path reads inbound flow metadata (the `user` /
+/// `source_ip` / `hwid` flow keys and connection strategies), which a
+/// `/proxies/<tag>/delay` probe does not carry - the engine can crash on the
+/// missing metadata. The probe is therefore redirected to the first
+/// non-wrapper hop of the wrapper's `route.final` chain: a concrete proxy,
+/// a `selector`/`urltest` group, or `direct`.
+///
+/// Non-wrapper tags (and tags of an unparsable/non-object config) are
+/// returned verbatim. Null means the chain cannot be resolved to a testable
+/// outbound: a missing hop, a cycle, or a `block`/`dns`/`reject` pseudo
+/// target.
+String? delayProbeTagForServer(String rawConfig, String tag) {
+  final Map<String, Map<String, Object?>>? entries = _outboundEntryIndex(
+    rawConfig,
+  );
+  if (entries == null) {
+    return tag;
+  }
+  return _delayProbeTag(entries, tag);
+}
+
+/// Batched [delayProbeTagForServer]: decodes [rawConfig] once for [tags].
+Map<String, String?> delayProbeTagsForServers(
+  String rawConfig,
+  Iterable<String> tags,
+) {
+  final Map<String, Map<String, Object?>>? entries = _outboundEntryIndex(
+    rawConfig,
+  );
+  return <String, String?>{
+    for (final String tag in tags)
+      tag: entries == null ? tag : _delayProbeTag(entries, tag),
+  };
+}
+
+/// Outbound types a delay probe must not dial.
+const Set<String> _untestableProbeTypes = <String>{'block', 'dns', 'reject'};
+
+/// Follows the wrapper `route.final` chain of [tag] in [entries] until a
+/// non-wrapper hop; see [delayProbeTagForServer].
+String? _delayProbeTag(Map<String, Map<String, Object?>> entries, String tag) {
+  final Map<String, Object?>? start = entries[tag];
+  if (start == null) {
+    return tag;
+  }
+  if (!_wrapperTypes.contains('${start['type']}'.toLowerCase())) {
+    return tag;
+  }
+  String? cursor = tag;
+  final Set<String> visited = <String>{};
+  while (cursor != null) {
+    if (!visited.add(cursor)) {
+      return null; // Cycle: nothing safely testable.
+    }
+    final Map<String, Object?>? entry = entries[cursor];
+    if (entry == null) {
+      return null;
+    }
+    final String type = '${entry['type']}'.toLowerCase();
+    if (!_wrapperTypes.contains(type)) {
+      return _untestableProbeTypes.contains(type) ? null : cursor;
+    }
+    final Object? route = entry['route'];
+    final Object? next = route is Map ? route['final'] : null;
+    cursor = next is String ? next : null;
+  }
+  return null;
+}
+
+/// Indexes the `outbounds` and `endpoints` entries of [rawConfig] by tag
+/// (first occurrence wins); null when [rawConfig] is not a JSON object.
+Map<String, Map<String, Object?>>? _outboundEntryIndex(String rawConfig) {
+  final Map<String, Object?>? config = _decodeConfigObject(rawConfig);
+  if (config == null) {
+    return null;
+  }
+  final Map<String, Map<String, Object?>> entries =
+      <String, Map<String, Object?>>{};
+  for (final Object? raw in <Object?>[
+    config['outbounds'],
+    config['endpoints'],
+  ]) {
+    if (raw is! List) {
+      continue;
+    }
+    for (final Object? entry in raw) {
+      if (entry is! Map || entry['tag'] is! String) {
+        continue;
+      }
+      entries.putIfAbsent(
+        entry['tag']! as String,
+        () => Map<String, Object?>.from(entry),
+      );
+    }
+  }
+  return entries;
 }
 
 /// Memoized [serversFromConfig] results: raw config string -> offered
@@ -273,14 +408,23 @@ String? effectiveServerTag(String rawConfig, String selectedServer) {
 /// - Otherwise, when `route.final` is a string naming an `outbounds`
 ///   selector that lists the tag, THAT selector's `default` is set to the
 ///   tag (route.final itself is untouched).
-/// - Otherwise, when the tag is a concrete `outbounds`/`endpoints` entry,
-///   `route.final` is set to the tag - `route` is created when absent - so
-///   custom configs without any selector still honor the selection.
+/// - Otherwise, when the tag is a concrete `outbounds`/`endpoints` entry
+///   (`route` is created when absent):
+///   - selecting a limiter wrapper (`bandwidth-limiter`,
+///     `connection-limiter`, `traffic-limiter`, `rate-limiter`) sets
+///     `route.final` to that wrapper tag - its own chain still ends at the
+///     next hop / `proxy` selector;
+///   - selecting a concrete proxy while `route.final` names a limiter
+///     wrapper repoints the innermost wrapper's own `route.final` instead,
+///     so the selection is applied beneath the limiter layer rather than
+///     bypassing it;
+///   - any other config gets `route.final` = the tag.
 ///
 /// Rules:
 /// - An empty/blank selection, malformed/non-object JSON, a stale tag (the
 ///   server is gone from the config, or the tag now names an envelope/
-///   pseudo type), and shapes this merge cannot touch safely - a present-
+///   pseudo type, or the tag ends with [hiddenServerTagSuffix]), and shapes
+///   this merge cannot touch safely - a present-
 ///   but-non-list `outbounds`/`endpoints` value or a present-but-non-object
 ///   `route` value - return the input VERBATIM (user data is never
 ///   overwritten, and a stale selection never repoints routing).
@@ -360,17 +504,109 @@ String ensureSelectedServer(String config, {required String selectedServer}) {
     }
   }
 
-  // Target 3: the tag is a concrete outbound/endpoint - point `route.final`
-  // at it (creating `route` when the config has none).
+  // Target 3: the tag is a concrete outbound/endpoint (or a limiter wrapper)
+  // - point `route.final` at it (creating `route` when the config has none).
+  //
+  // Selecting a LIMITER WRAPPER makes it the top-level final; its own chain
+  // still continues to the next hop / `proxy` selector. Selecting a concrete
+  // proxy under a chain keeps `route.final` at the limiter and applies the
+  // choice INSIDE: the innermost wrapper's own `route.final` is repointed at
+  // the tag, so the limiter layer is never bypassed.
   final Map<String, Object?> route = rawRoute is Map
       ? Map<String, Object?>.from(rawRoute)
       : <String, Object?>{};
+  if (_isWrapperTag(outbounds, tag)) {
+    if (route['final'] == tag) {
+      return config; // Already carries the selection: byte-identical no-op.
+    }
+    route['final'] = tag;
+    root['route'] = route;
+    return const JsonEncoder.withIndent('  ').convert(root);
+  }
+  if (finalRaw is String) {
+    final (int, Map<String, Object?>)? innermost = _innermostWrapper(
+      outbounds,
+      finalRaw,
+    );
+    if (innermost != null) {
+      final Map<String, Object?> wrapper = Map<String, Object?>.from(
+        innermost.$2,
+      );
+      final Object? rawWrapperRoute = wrapper['route'];
+      final Map<String, Object?> wrapperRoute = rawWrapperRoute is Map
+          ? Map<String, Object?>.from(rawWrapperRoute)
+          : <String, Object?>{};
+      if (wrapperRoute['final'] == tag) {
+        return config; // Already carries the selection: byte-identical no-op.
+      }
+      wrapperRoute['final'] = tag;
+      wrapper['route'] = wrapperRoute;
+      outbounds[innermost.$1] = wrapper;
+      root['outbounds'] = outbounds;
+      return const JsonEncoder.withIndent('  ').convert(root);
+    }
+  }
+
   if (route['final'] == tag) {
     return config; // Already carries the selection: byte-identical no-op.
   }
   route['final'] = tag;
   root['route'] = route;
   return const JsonEncoder.withIndent('  ').convert(root);
+}
+
+/// Whether [outbounds] carries a limiter wrapper entry tagged [tag].
+bool _isWrapperTag(List<Object?> outbounds, String tag) {
+  for (final Object? entry in outbounds) {
+    if (entry is Map &&
+        entry['tag'] == tag &&
+        entry['type'] is String &&
+        _wrapperTypes.contains(entry['type'])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Follows the limiter wrapper chain that starts at [startTag] through the
+/// string `route.final` of each entry in [outbounds]; returns the index and a
+/// shallow copy of the INNERMOST wrapper, or null when [startTag] does not
+/// name a wrapper outbound. Cycles stop the walk; never throws.
+(int, Map<String, Object?>)? _innermostWrapper(
+  List<Object?> outbounds,
+  String startTag,
+) {
+  final Set<String> seen = <String>{};
+  int? innermostIndex;
+  Map<String, Object?>? innermost;
+  String? cursor = startTag;
+  while (cursor != null && seen.add(cursor)) {
+    int? index;
+    Map<String, Object?>? wrapper;
+    for (int i = 0; i < outbounds.length; i++) {
+      final Object? raw = outbounds[i];
+      if (raw is Map &&
+          raw['tag'] == cursor &&
+          raw['type'] is String &&
+          _wrapperTypes.contains(raw['type'])) {
+        index = i;
+        wrapper = Map<String, Object?>.from(raw);
+        break;
+      }
+    }
+    if (wrapper == null) {
+      break;
+    }
+    innermostIndex = index;
+    innermost = wrapper;
+    final Object? route = wrapper['route'];
+    final Object? next = route is Map ? route['final'] : null;
+    cursor = next is String ? next : null;
+  }
+  if (innermostIndex == null || innermost == null) {
+    return null;
+  }
+  return (innermostIndex, innermost);
 }
 
 /// Resolves which selector tag a startup `PUT /proxies/:selector` call must
@@ -380,13 +616,16 @@ String ensureSelectedServer(String config, {required String selectedServer}) {
 ///
 /// The mirror of [ensureSelectedServer]'s targets, read-only: the empty or
 /// blank selection, a malformed/non-object config, a stale tag (the server
-/// is gone, or the tag now names an envelope/pseudo type), and the shapes
+/// is gone, the tag now names an envelope/pseudo type, or it ends with
+/// [hiddenServerTagSuffix]), and the shapes
 /// that need no API call return null; a selection inside the `outbounds`
 /// selector tagged `proxy` (the generated profile shape) returns `proxy`;
 /// otherwise a selection inside the selector `route.final` names returns
 /// that selector's tag; a custom config whose `route.final` points at the
-/// concrete leaf directly carries the selection in the config itself, so no
-/// API call is needed either. Never throws.
+/// concrete leaf directly (or at a limiter wrapper, whether the wrapper
+/// itself or the leaf beneath it is selected) carries the selection in the
+/// config itself, so no API call is
+/// needed either. Never throws.
 String? selectorTagForSelected(String rawConfig, String selectedServer) {
   final String tag = selectedServer.trim();
   if (tag.isEmpty) {
@@ -444,7 +683,8 @@ Map<String, Object?>? _decodeConfigObject(String raw) {
 /// across `outbounds` and then `endpoints` in order, deduped by tag (the
 /// first occurrence wins). Entries that are not maps or lack a string
 /// `tag`/`type` are skipped, as are the envelope/pseudo types
-/// ([_nonSelectableTypes]).
+/// ([_nonSelectableTypes]) and tags ending with [hiddenServerTagSuffix]
+/// (`-hidden` entries are configured but never offered/selectable by tag).
 Map<String, String> _leafIndex(Map<String, Object?> config) {
   final Map<String, String> index = <String, String>{};
   for (final Object? raw in <Object?>[
@@ -462,7 +702,7 @@ Map<String, String> _leafIndex(Map<String, Object?> config) {
       }
       final String tag = entry['tag']! as String;
       final String type = entry['type']! as String;
-      if (_nonSelectableTypes.contains(type)) {
+      if (_nonSelectableTypes.contains(type) || isHiddenServerTag(tag)) {
         continue;
       }
       index.putIfAbsent(tag, () => type);

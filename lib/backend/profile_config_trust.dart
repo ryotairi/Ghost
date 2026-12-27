@@ -38,7 +38,8 @@ class RemoteRawConfigException implements Exception {
 /// not be able to carry privileged sections (experimental/debug/log outputs,
 /// extra inbounds, services, file paths, ...). The stored text is re-parsed
 /// through the same limited model used for subscription imports, and the
-/// config is rebuilt from the supported proxies alone. Supported server tags
+/// config is rebuilt from the supported proxies alone (plus imported limiter
+/// layers, whose own rules are dropped). Supported server tags
 /// and their order are preserved. When the stored text contains no supported
 /// proxy (a raw proxy-free JSON config persisted by an older app version, or
 /// a damaged subscription) a [RemoteRawConfigException] is thrown instead of
@@ -51,5 +52,9 @@ String trustedConfigForConnection(Profile profile) {
   if (parsed.proxies.isEmpty) {
     throw const RemoteRawConfigException();
   }
-  return buildSingboxConfig(parsed.proxies);
+  return buildSingboxConfig(
+    parsed.proxies,
+    wrappers: parsed.wrappers,
+    wrapperEntryTag: parsed.wrapperEntryTag,
+  );
 }

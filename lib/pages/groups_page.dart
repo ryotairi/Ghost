@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../backend/clash_api_client.dart';
 import '../backend/profile_store.dart';
+import '../backend/server_selection.dart';
 import '../controllers/connection_controller.dart';
 import '../controllers/profiles_controller.dart';
 import '../controllers/settings_controller.dart';
@@ -301,10 +302,25 @@ class _GroupsPageState extends State<GroupsPage> {
     setState(() {
       _testing.addAll(members);
     });
+    // Limiter wrappers cannot be delay-tested directly (the engine can
+    // crash on the missing inbound flow metadata): probe their first
+    // testable hop, keeping the result under the member's own tag. The
+    // persisted selection is applied first so a custom config's chain
+    // matches the running engine.
+    final Profile? active = context.read<ProfilesController>().activeProfile;
+    final Map<String, String?> probeTags = delayProbeTagsForServers(
+      active == null
+          ? ''
+          : ensureSelectedServer(
+              active.rawConfig,
+              selectedServer: active.selectedServer,
+            ),
+      members,
+    );
     final List<String> queue = members.toList(growable: false);
     final List<Future<void>> workers = <Future<void>>[];
     for (int start = 0; start < _testAllConcurrency; start++) {
-      workers.add(_measureQueue(queue, start, client, delayTestUrl));
+      workers.add(_measureQueue(queue, start, client, delayTestUrl, probeTags));
     }
     await Future.wait(workers);
     if (!mounted) {
@@ -320,6 +336,7 @@ class _GroupsPageState extends State<GroupsPage> {
     int offset,
     ClashApiClient client,
     String delayTestUrl,
+    Map<String, String?> probeTags,
   ) async {
     for (
       int index = offset;
@@ -327,11 +344,14 @@ class _GroupsPageState extends State<GroupsPage> {
       index += _testAllConcurrency
     ) {
       final String member = queue[index];
+      final String? probeTag = probeTags[member];
       try {
-        final DelayResult result = await client.getProxyDelay(
-          member,
-          url: delayTestUrl,
-        );
+        final DelayResult result = probeTag == null
+            ? const DelayResult(
+                success: false,
+                message: 'This layer has no testable outbound behind it.',
+              )
+            : await client.getProxyDelay(probeTag, url: delayTestUrl);
         if (!mounted) {
           return;
         }

@@ -45,13 +45,54 @@ class ParsedProxy {
   final bool isEndpoint;
 }
 
+/// A single wrapper (limiter) outbound parsed out of subscription content.
+///
+/// Wrapper outbounds are routing layers, not selectable proxies: the
+/// sing-box-extended limiter types (`bandwidth-limiter`, `connection-limiter`,
+/// `traffic-limiter`, `rate-limiter`) sit on top of the real proxies and
+/// forward through their own `route.final`. [buildSingboxConfig] keeps them
+/// as a chain above the generated `proxy` selector and never lists them among
+/// the selectable servers.
+class ParsedWrapper {
+  const ParsedWrapper({
+    required this.tag,
+    required this.type,
+    required this.outbound,
+  });
+
+  /// Outbound tag; mirrors `tag` in [outbound].
+  final String tag;
+
+  /// sing-box-extended limiter outbound type, e.g. `bandwidth-limiter`.
+  final String type;
+
+  /// Complete sing-box outbound JSON object with `tag` == [tag]. Its `route`
+  /// is replaced by [buildSingboxConfig] with a single `final` hop (its own
+  /// rules are never imported), preserving every other field verbatim.
+  final Map<String, Object?> outbound;
+}
+
 /// Proxies parsed from subscription text plus non-fatal warnings about the
 /// content that was skipped.
 class ParseResult {
-  const ParseResult({required this.proxies, required this.warnings});
+  const ParseResult({
+    required this.proxies,
+    required this.warnings,
+    this.wrappers = const <ParsedWrapper>[],
+    this.wrapperEntryTag,
+  });
 
   /// Importable proxies, in the order they appear in the content.
   final List<ParsedProxy> proxies;
+
+  /// Imported limiter wrapper outbounds ([ParsedWrapper]), in content order.
+  /// They are routing layers, never selectable servers.
+  final List<ParsedWrapper> wrappers;
+
+  /// The wrapper tag a full config's top-level `route.final` named, when it
+  /// named an imported wrapper; [buildSingboxConfig] uses it to reconstruct
+  /// the limiter chain order. Null for link-only imports.
+  final String? wrapperEntryTag;
 
   /// Human readable notes about skipped or unparsable content.
   final List<String> warnings;
@@ -115,6 +156,16 @@ const Set<String> _envelopeTypes = <String>{
   'dns',
 };
 
+/// sing-box-extended limiter outbound types. They are neither proxies nor
+/// plain envelopes: they are imported as [ParsedWrapper] layers above the
+/// generated `proxy` selector (see [buildSingboxConfig]).
+const Set<String> _wrapperTypes = <String>{
+  'bandwidth-limiter',
+  'connection-limiter',
+  'traffic-limiter',
+  'rate-limiter',
+};
+
 /// Transport (stream) types that can be mapped to sing-box outbounds.
 const Set<String> _transportTypes = <String>{
   '',
@@ -153,18 +204,20 @@ const Map<String, String> _typeAliases = <String, String>{
 /// wireguard JSON objects become ENDPOINT proxies ([ParsedProxy.isEndpoint]):
 /// the engine only supports WireGuard as an ENDPOINT type, so they land in
 /// the config's top-level `endpoints` array. Everything else becomes an
-/// outbound.
+/// outbound. sing-box-extended limiter outbounds (`bandwidth-limiter`,
+/// `connection-limiter`, `traffic-limiter`, `rate-limiter`) are collected
+/// into [ParseResult.wrappers] as routing layers instead of proxies; their
+/// own `route.rules` are not imported (a warning says so).
 ///
 /// Content that cannot be parsed is skipped and reported through
 /// [ParseResult.warnings]; this function never throws.
 ParseResult parseSubscriptionContent(String text) {
-  final List<ParsedProxy> proxies = <ParsedProxy>[];
-  final List<String> warnings = <String>[];
+  final _ExtractState state = _ExtractState();
 
   final String trimmed = text.trim();
   if (trimmed.isEmpty) {
-    warnings.add('Subscription content is empty.');
-    return ParseResult(proxies: proxies, warnings: warnings);
+    state.warnings.add('Subscription content is empty.');
+    return state.toResult();
   }
 
   // Whole-text JSON configs win over line-based parsing.
@@ -175,14 +228,16 @@ ParseResult parseSubscriptionContent(String text) {
       decoded = jsonDecode(trimmed);
       isJson = true;
     } on FormatException {
-      warnings.add('Content is not valid JSON; trying share links instead.');
+      state.warnings.add(
+        'Content is not valid JSON; trying share links instead.',
+      );
     }
     if (isJson) {
-      _extractFromJson(decoded, proxies, warnings);
-      if (proxies.isEmpty) {
-        warnings.add('JSON content contained no importable proxies.');
+      _extractFromJson(decoded, state);
+      if (state.proxies.isEmpty) {
+        state.warnings.add('JSON content contained no importable proxies.');
       }
-      return ParseResult(proxies: proxies, warnings: warnings);
+      return state.toResult();
     }
   }
 
@@ -210,16 +265,33 @@ ParseResult parseSubscriptionContent(String text) {
 
   for (int i = 0; i < lines.length; i++) {
     try {
-      _parseShareLink(lines[i], proxies, warnings);
+      _parseShareLink(lines[i], state);
     } on Object {
-      warnings.add('Skipped unparsable line: "${_snippet(lines[i])}".');
+      state.warnings.add('Skipped unparsable line: "${_snippet(lines[i])}".');
     }
   }
 
-  if (proxies.isEmpty) {
-    warnings.add('No supported proxies found.');
+  if (state.proxies.isEmpty) {
+    state.warnings.add('No supported proxies found.');
   }
-  return ParseResult(proxies: proxies, warnings: warnings);
+  return state.toResult();
+}
+
+/// Mutable accumulator shared by the JSON/share-link parsing helpers so a
+/// single pass can collect proxies, wrapper layers, warnings and the
+/// wrapper entry tag a full config's `route.final` named.
+class _ExtractState {
+  final List<ParsedProxy> proxies = <ParsedProxy>[];
+  final List<ParsedWrapper> wrappers = <ParsedWrapper>[];
+  final List<String> warnings = <String>[];
+  String? wrapperEntryTag;
+
+  ParseResult toResult() => ParseResult(
+    proxies: proxies,
+    warnings: warnings,
+    wrappers: wrappers,
+    wrapperEntryTag: wrapperEntryTag,
+  );
 }
 
 /// Default port for the sing-box Clash API (`external_controller`).
@@ -420,6 +492,16 @@ Map<String, Object?> buildDefaultDnsSection() {
 /// collected into a top-level `endpoints` array, added after `inbounds`
 /// when at least one exists (key order is irrelevant).
 ///
+/// Imported limiter layers ([wrappers]) are emitted as outbounds between the
+/// proxies and `direct` and chained ABOVE the `proxy` selector: each wrapper
+/// keeps its own type/tuning fields, its `route` is replaced with a single
+/// `final` hop (the next wrapper, or `proxy` for the innermost one), and the
+/// route section's `final` names the outermost wrapper. Wrapper tags are
+/// deduplicated like proxy tags and are never selector members, so they are
+/// not offered as selectable servers. `wrapperEntryTag` (the tag a parsed
+/// config's own `route.final` named) fixes the chain order; without it the
+/// upstream declaration convention is used (last declared = outermost).
+///
 /// A default `dns` section ([buildDefaultDnsSection]) is also included so
 /// domain resolution works on every platform: without one sing-box creates
 /// an implicit `local` resolver fallback, and on Android that fallback has
@@ -436,6 +518,8 @@ Map<String, Object?> buildDefaultDnsSection() {
 /// editor to pick up the Clash API settings.
 String buildSingboxConfig(
   List<ParsedProxy> proxies, {
+  List<ParsedWrapper> wrappers = const <ParsedWrapper>[],
+  String? wrapperEntryTag,
   String logLevel = 'info',
   int clashApiPort = defaultClashApiPort,
 }) {
@@ -443,21 +527,19 @@ String buildSingboxConfig(
   final List<Map<String, Object?>> outbounds = <Map<String, Object?>>[];
   final List<Map<String, Object?>> endpoints = <Map<String, Object?>>[];
   final List<String> proxyTags = <String>[];
+  // A link may carry `detour=<original proxy tag>`. If _uniqueTag renames
+  // that proxy, the detour must follow it or sing-box will fail to start.
+  final Map<String, String> renamedTags = <String, String>{};
 
   for (int i = 0; i < proxies.length; i++) {
     final ParsedProxy proxy = proxies[i];
-    String tag = proxy.name.trim();
-    if (tag.isEmpty) {
-      tag = '${proxy.type}-${i + 1}';
+    String requestedTag = proxy.name.trim();
+    if (requestedTag.isEmpty) {
+      requestedTag = '${proxy.type}-${i + 1}';
     }
-    if (usedTags.contains(tag)) {
-      int suffix = 2;
-      String candidate = '$tag-$suffix';
-      while (usedTags.contains(candidate)) {
-        suffix += 1;
-        candidate = '$tag-$suffix';
-      }
-      tag = candidate;
+    final String tag = _uniqueTag(requestedTag, usedTags);
+    if (tag != requestedTag) {
+      renamedTags[requestedTag] = tag;
     }
     usedTags.add(tag);
     final Map<String, Object?> outbound = Map<String, Object?>.from(
@@ -475,6 +557,53 @@ String buildSingboxConfig(
     proxyTags.add(tag);
   }
 
+  void applyRenamedDetour(Map<String, Object?> outbound) {
+    final Object? detour = outbound['detour'];
+    if (detour is String) {
+      final String? renamed = renamedTags[detour];
+      if (renamed != null) outbound['detour'] = renamed;
+    }
+  }
+
+  for (final Map<String, Object?> outbound in outbounds) {
+    applyRenamedDetour(outbound);
+  }
+  for (final Map<String, Object?> endpoint in endpoints) {
+    applyRenamedDetour(endpoint);
+  }
+
+  // Limiter layers, outermost first. Each wrapper's generated tag is kept in
+  // [wrapperTags] so its chain hop can be resolved after all renames.
+  final List<ParsedWrapper> wrapperChain = _orderWrappers(
+    wrappers,
+    wrapperEntryTag,
+  );
+  final List<String> wrapperTags = <String>[];
+  for (final ParsedWrapper wrapper in wrapperChain) {
+    String tag = wrapper.tag.trim();
+    if (tag.isEmpty) {
+      tag = wrapper.type;
+    }
+    tag = _uniqueTag(tag, usedTags);
+    usedTags.add(tag);
+    wrapperTags.add(tag);
+  }
+  final List<Map<String, Object?>> wrapperOutbounds = <Map<String, Object?>>[];
+  for (int i = 0; i < wrapperChain.length; i++) {
+    final ParsedWrapper wrapper = wrapperChain[i];
+    final Map<String, Object?> outbound = Map<String, Object?>.from(
+      wrapper.outbound,
+    );
+    outbound['tag'] = wrapperTags[i];
+    outbound['type'] = wrapper.type;
+    // Only the hop is kept: user/remote rules could reference tags that the
+    // rebuild renames or drops, and the app owns top-level routing.
+    outbound['route'] = <String, Object?>{
+      'final': i + 1 < wrapperChain.length ? wrapperTags[i + 1] : 'proxy',
+    };
+    wrapperOutbounds.add(outbound);
+  }
+
   final List<Map<String, Object?>> configOutbounds = <Map<String, Object?>>[
     <String, Object?>{
       'type': 'selector',
@@ -482,6 +611,7 @@ String buildSingboxConfig(
       'outbounds': proxyTags,
     },
     ...outbounds,
+    ...wrapperOutbounds,
     <String, Object?>{'type': 'direct', 'tag': 'direct'},
   ];
 
@@ -503,7 +633,7 @@ String buildSingboxConfig(
       'rules': <Map<String, Object?>>[
         <String, Object?>{'ip_is_private': true, 'outbound': 'direct'},
       ],
-      'final': 'proxy',
+      'final': wrapperTags.isEmpty ? 'proxy' : wrapperTags.first,
     },
     'dns': buildDefaultDnsSection(),
     'experimental': <String, Object?>{
@@ -515,6 +645,65 @@ String buildSingboxConfig(
     },
   };
   return const JsonEncoder.withIndent('  ').convert(config);
+}
+
+/// Returns [tag] or, when it is already taken, the first `tag-2`, `tag-3`, ...
+/// suffix not present in [usedTags].
+String _uniqueTag(String tag, Set<String> usedTags) {
+  if (!usedTags.contains(tag)) {
+    return tag;
+  }
+  int suffix = 2;
+  String candidate = '$tag-$suffix';
+  while (usedTags.contains(candidate)) {
+    suffix += 1;
+    candidate = '$tag-$suffix';
+  }
+  return candidate;
+}
+
+/// Orders limiter [wrappers] outermost first.
+///
+/// [entryTag] (a parsed config's own `route.final` naming a wrapper) starts
+/// the explicit chain, which then follows each wrapper's original
+/// `route.final` while it names another wrapper. Wrappers the explicit chain
+/// did not reach - and every wrapper when [entryTag] does not resolve - follow
+/// the upstream declaration convention: the LAST declared one is outermost
+/// (sing-box-extended examples declare innermost first).
+List<ParsedWrapper> _orderWrappers(
+  List<ParsedWrapper> wrappers,
+  String? entryTag,
+) {
+  if (wrappers.isEmpty) {
+    return const <ParsedWrapper>[];
+  }
+  final Map<String, ParsedWrapper> byTag = <String, ParsedWrapper>{};
+  for (final ParsedWrapper wrapper in wrappers) {
+    byTag.putIfAbsent(wrapper.tag, () => wrapper);
+  }
+  final Set<String> seen = <String>{};
+  final List<ParsedWrapper> chain = <ParsedWrapper>[];
+  String? cursor = entryTag != null && byTag.containsKey(entryTag)
+      ? entryTag
+      : null;
+  while (cursor != null && byTag.containsKey(cursor) && seen.add(cursor)) {
+    final ParsedWrapper wrapper = byTag[cursor]!;
+    chain.add(wrapper);
+    cursor = _wrapperRouteFinal(wrapper.outbound);
+  }
+  for (final ParsedWrapper wrapper in wrappers.reversed) {
+    if (seen.add(wrapper.tag)) {
+      chain.add(wrapper);
+    }
+  }
+  return chain;
+}
+
+/// The string `route.final` of a wrapper outbound, or null.
+String? _wrapperRouteFinal(Map<String, Object?> outbound) {
+  final Object? route = outbound['route'];
+  final Object? finalValue = route is Map ? route['final'] : null;
+  return finalValue is String ? finalValue : null;
 }
 
 /// Splits [content] into share-link lines, skipping blanks and comments and
@@ -568,26 +757,22 @@ Uint8List? _tryDecodeBase64Bytes(String input) {
 }
 
 /// Routes whole-text JSON into proxy extraction.
-void _extractFromJson(
-  Object? decoded,
-  List<ParsedProxy> proxies,
-  List<String> warnings,
-) {
+void _extractFromJson(Object? decoded, _ExtractState state) {
   if (decoded is List) {
     for (int i = 0; i < decoded.length; i++) {
       final Object? entry = decoded[i];
       if (entry is String) {
-        _parseShareLink(entry, proxies, warnings);
+        _parseShareLink(entry, state);
       } else if (entry is Map) {
-        _mapProxyObject(Map<String, Object?>.from(entry), i, proxies, warnings);
+        _mapProxyObject(Map<String, Object?>.from(entry), i, state);
       } else if (entry != null) {
-        warnings.add('Skipped JSON entry ${i + 1}: unsupported value.');
+        state.warnings.add('Skipped JSON entry ${i + 1}: unsupported value.');
       }
     }
     return;
   }
   if (decoded is! Map) {
-    warnings.add('Unsupported JSON content.');
+    state.warnings.add('Unsupported JSON content.');
     return;
   }
   final Object? outbounds = decoded['outbounds'];
@@ -598,21 +783,16 @@ void _extractFromJson(
     int index = 0;
     for (final Object? entry in outbounds) {
       if (entry is Map) {
-        _mapProxyObject(
-          Map<String, Object?>.from(entry),
-          index++,
-          proxies,
-          warnings,
-        );
+        _mapProxyObject(Map<String, Object?>.from(entry), index++, state);
       } else if (entry is String) {
-        _parseShareLink(entry, proxies, warnings);
+        _parseShareLink(entry, state);
       } else if (entry != null) {
-        warnings.add('Skipped malformed "outbounds" entry.');
+        state.warnings.add('Skipped malformed "outbounds" entry.');
       }
     }
   } else if (endpoints is! List &&
       (decoded['protocol'] is String || decoded['type'] is String)) {
-    _mapProxyObject(Map<String, Object?>.from(decoded), 0, proxies, warnings);
+    _mapProxyObject(Map<String, Object?>.from(decoded), 0, state);
     return;
   }
   if (endpoints is List) {
@@ -620,38 +800,41 @@ void _extractFromJson(
     int index = 0;
     for (final Object? entry in endpoints) {
       if (entry is Map) {
-        _mapProxyObject(
-          Map<String, Object?>.from(entry),
-          index++,
-          proxies,
-          warnings,
-        );
+        _mapProxyObject(Map<String, Object?>.from(entry), index++, state);
       } else if (entry is String) {
-        _parseShareLink(entry, proxies, warnings);
+        _parseShareLink(entry, state);
       } else if (entry != null) {
-        warnings.add('Skipped malformed "endpoints" entry.');
+        state.warnings.add('Skipped malformed "endpoints" entry.');
       }
     }
   }
   if (!handled) {
-    warnings.add('JSON object has no "outbounds" to import.');
+    state.warnings.add('JSON object has no "outbounds" to import.');
+  }
+  // A full config names its entry point in `route.final`; when that is an
+  // imported wrapper the limiter chain order comes from it.
+  final Object? route = decoded['route'];
+  final Object? finalValue = route is Map ? route['final'] : null;
+  if (finalValue is String &&
+      state.wrappers.any((ParsedWrapper w) => w.tag == finalValue)) {
+    state.wrapperEntryTag = finalValue;
   }
 }
 
 /// Maps one JSON proxy object: native sing-box outbounds pass through with a
 /// tag fallback, wireguard objects are re-homed into endpoint proxies
 /// ([ParsedProxy.isEndpoint]) even when found inside `outbounds` (the engine
-/// only supports WireGuard as an endpoint), and xray-style flat objects
-/// (`protocol` key) are converted best-effort.
+/// only supports WireGuard as an endpoint), limiter outbounds become
+/// [ParsedWrapper] layers, and xray-style flat objects (`protocol` key) are
+/// converted best-effort.
 void _mapProxyObject(
   Map<String, Object?> entry,
   int index,
-  List<ParsedProxy> proxies,
-  List<String> warnings,
+  _ExtractState state,
 ) {
   final Object? typeValue = entry['type'] ?? entry['protocol'];
   if (typeValue is! String || typeValue.trim().isEmpty) {
-    warnings.add('Skipped JSON outbound ${index + 1}: missing type.');
+    state.warnings.add('Skipped JSON outbound ${index + 1}: missing type.');
     return;
   }
   final String type = _normalizeType(typeValue);
@@ -666,18 +849,43 @@ void _mapProxyObject(
     }
     tag ??= '$type-${index + 1}';
     entry['tag'] = tag;
-    proxies.add(
+    state.proxies.add(
       ParsedProxy(name: tag, type: type, outbound: entry, isEndpoint: true),
     );
     return;
   }
+  if (_wrapperTypes.contains(type)) {
+    // Limiter layers are imported verbatim except for their `route`, which
+    // [buildSingboxConfig] rebuilds as a single `final` hop: user rules from
+    // remote content must not inject routing, and their tag references would
+    // not survive the rebuild.
+    final Map<String, Object?> outbound = Map<String, Object?>.from(entry);
+    outbound['type'] = type;
+    String? tag;
+    final Object? tagValue = outbound['tag'];
+    if (tagValue is String && tagValue.trim().isNotEmpty) {
+      tag = tagValue.trim();
+    }
+    tag ??= '$type-${index + 1}';
+    outbound['tag'] = tag;
+    final Object? route = outbound['route'];
+    final Object? rules = route is Map ? route['rules'] : null;
+    if (rules is List && rules.isNotEmpty) {
+      state.warnings.add(
+        'Wrapper "$tag" route rules are not imported; only its final hop '
+        'is kept.',
+      );
+    }
+    state.wrappers.add(ParsedWrapper(tag: tag, type: type, outbound: outbound));
+    return;
+  }
   if (!entry.containsKey('type') && entry.containsKey('protocol')) {
-    _mapXrayStyle(entry, type, index, proxies, warnings);
+    _mapXrayStyle(entry, type, index, state.proxies, state.warnings);
     return;
   }
   if (!_supportedTypes.contains(type)) {
     if (!_envelopeTypes.contains(type)) {
-      warnings.add('Skipped outbound of unsupported type "$type".');
+      state.warnings.add('Skipped outbound of unsupported type "$type".');
     }
     return;
   }
@@ -690,7 +898,7 @@ void _mapProxyObject(
   }
   tag ??= '$type-${index + 1}';
   outbound['tag'] = tag;
-  proxies.add(ParsedProxy(name: tag, type: type, outbound: outbound));
+  state.proxies.add(ParsedProxy(name: tag, type: type, outbound: outbound));
 }
 
 /// Converts an xray-style flat proxy object (fields `address`, `port`, `id`,
@@ -1060,78 +1268,89 @@ String _decodeComponent(String value) {
 }
 
 /// Dispatches one share link by scheme.
-void _parseShareLink(
-  String line,
-  List<ParsedProxy> proxies,
-  List<String> warnings,
-) {
+void _parseShareLink(String line, _ExtractState state) {
   final int schemeEnd = line.indexOf('://');
   if (schemeEnd <= 0) {
-    warnings.add('Skipped unparsable line: "${_snippet(line)}".');
+    state.warnings.add('Skipped unparsable line: "${_snippet(line)}".');
     return;
   }
   final String scheme = line.substring(0, schemeEnd).toLowerCase();
   switch (scheme) {
     case 'vless':
-      _parseVlessTrojan(line, 'vless', proxies, warnings);
+      _parseVlessTrojan(line, 'vless', state.proxies, state.warnings);
     case 'trojan':
-      _parseVlessTrojan(line, 'trojan', proxies, warnings);
+      _parseVlessTrojan(line, 'trojan', state.proxies, state.warnings);
     case 'vmess':
-      _parseVmess(line, proxies, warnings);
+      _parseVmess(line, state.proxies, state.warnings);
     case 'ss':
-      _parseShadowsocks(line, proxies, warnings);
+      _parseShadowsocks(line, state.proxies, state.warnings);
     case 'hysteria2':
     case 'hy2':
-      _parseHysteria2(line, proxies, warnings);
+      _parseHysteria2(line, state.proxies, state.warnings);
     case 'tuic':
     case 'tuic5':
-      _parseTuic(line, proxies, warnings);
+      _parseTuic(line, state.proxies, state.warnings);
     case 'socks':
     case 'socks4':
     case 'socks5':
-      _parseSocksHttp(line, 'socks', proxies, warnings, defaultTls: false);
+      _parseSocksHttp(
+        line,
+        'socks',
+        state.proxies,
+        state.warnings,
+        defaultTls: false,
+      );
     case 'http':
-      _parseSocksHttp(line, 'http', proxies, warnings, defaultTls: false);
+      _parseSocksHttp(
+        line,
+        'http',
+        state.proxies,
+        state.warnings,
+        defaultTls: false,
+      );
     case 'https':
-      _parseSocksHttp(line, 'http', proxies, warnings, defaultTls: true);
+      _parseSocksHttp(
+        line,
+        'http',
+        state.proxies,
+        state.warnings,
+        defaultTls: true,
+      );
     case 'wireguard':
     case 'wg':
     case 'awg':
-      _parseWireguard(line, proxies, warnings);
+      _parseWireguard(line, state.proxies, state.warnings);
     case 'vpn':
-      _parseAmneziaVpn(line, proxies, warnings);
+      _parseAmneziaVpn(line, state.proxies, state.warnings);
     case 'masque':
-      _parseMasque(line, proxies, warnings);
+      _parseMasque(line, state.proxies, state.warnings);
     case 'slipstream':
-      _parseSlipstream(line, proxies, warnings);
+      _parseSlipstream(line, state.proxies, state.warnings);
     case 'dnstt':
-      _parseDnstt(line, proxies, warnings);
+      _parseDnstt(line, state.proxies, state.warnings);
     case 'ssh':
-      _parseSsh(line, proxies, warnings);
+      _parseSsh(line, state.proxies, state.warnings);
     case 'ghost':
-      _parseGhostLink(line, proxies, warnings);
+      _parseGhostLink(line, state);
     case 'ssr':
-      warnings.add('ssr share links are not supported; skipped.');
+      state.warnings.add('ssr share links are not supported; skipped.');
     default:
-      warnings.add('Skipped link with unsupported scheme "$scheme".');
+      state.warnings.add('Skipped link with unsupported scheme "$scheme".');
   }
 }
 
 /// `ghost://<payload>` links carry either one outbound object or a whole
 /// sing-box config (`outbounds`/`endpoints`, or a JSON array): the payload is
 /// JSON encoded as base64/base64url (padding optional, percent-encoding
-/// tolerated) or supplied as raw JSON. Any `#fragment` is ignored.
-void _parseGhostLink(
-  String link,
-  List<ParsedProxy> proxies,
-  List<String> warnings,
-) {
+/// tolerated) or supplied as raw JSON. Any `#fragment` is ignored. Limiter
+/// outbounds in the payload become [ParsedWrapper] layers.
+void _parseGhostLink(String link, _ExtractState state) {
   final int schemeEnd = link.indexOf('://');
   final String payload = schemeEnd < 0
       ? ''
       : link.substring(schemeEnd + 3).trim();
   if (payload.isEmpty) {
-    warnings.add('Skipped ghost link without a payload.');
+    state.warnings.add('Skipped ghost link without a payload.');
     return;
   }
   // Try the payload as-is first (base64 JSON, then raw JSON), then without a
@@ -1164,14 +1383,17 @@ void _parseGhostLink(
     }
   }
   if (decoded == null) {
-    warnings.add('Skipped unparsable ghost link: "${_snippet(link)}".');
+    state.warnings.add('Skipped unparsable ghost link: "${_snippet(link)}".');
     return;
   }
-  final int proxiesBefore = proxies.length;
-  final int warningsBefore = warnings.length;
-  _extractFromJson(decoded, proxies, warnings);
-  if (proxies.length == proxiesBefore && warnings.length == warningsBefore) {
-    warnings.add('ghost link contained no importable proxies.');
+  final int proxiesBefore = state.proxies.length;
+  final int wrappersBefore = state.wrappers.length;
+  final int warningsBefore = state.warnings.length;
+  _extractFromJson(decoded, state);
+  if (state.proxies.length == proxiesBefore &&
+      state.wrappers.length == wrappersBefore &&
+      state.warnings.length == warningsBefore) {
+    state.warnings.add('ghost link contained no importable proxies.');
   }
 }
 
@@ -1274,6 +1496,13 @@ String? _applyTlsAndTransport(
   );
   if (transport != null) {
     outbound['transport'] = transport;
+  }
+  // Non-standard convenience parameter used by subscription injectors to
+  // pre-wire a proxy chain (e.g. VLESS over a Jitsi outbound). Xray/other
+  // clients ignore unknown query keys, so the same link still works elsewhere.
+  final String detour = (query['detour'] ?? '').trim();
+  if (detour.isNotEmpty) {
+    outbound['detour'] = detour;
   }
   return null;
 }

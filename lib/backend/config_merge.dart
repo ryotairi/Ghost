@@ -554,7 +554,11 @@ String _ensureSplitTunnel(
 ///   is returned verbatim.
 /// - Outbound resolution against the decoded config: a `proxy`-routed rule
 ///   targets the `outbounds` entry tagged `proxy` when one exists, else
-///   `route.final` when THAT is a string, else 'proxy'; a `direct`-routed
+///   `route.final` when THAT is a string, else 'proxy'; when `route.final`
+///   names a limiter wrapper (`bandwidth-limiter`/`connection-limiter`/
+///   `traffic-limiter`/`rate-limiter`) that wrapper is the target instead, so
+///   rule-routed traffic passes through the limiter like the default route;
+///   a `direct`-routed
 ///   rule targets the `direct`-tagged entry when one exists, else a fresh
 ///   `{"type": "direct", "tag": "ghost-direct"}` entry is APPENDED to
 ///   `outbounds` and used (so direct rules never dangle). `route.final` is
@@ -611,11 +615,7 @@ String ensureUserRouteRules(
   bool hasOutboundTag(String tag) =>
       outbounds.any((Object? entry) => entry is Map && entry['tag'] == tag);
 
-  final String proxyTag = hasOutboundTag('proxy')
-      ? 'proxy'
-      : (rawRoute is Map && rawRoute['final'] is String
-            ? rawRoute['final']! as String
-            : 'proxy');
+  final String proxyTag = _routeProxyTag(outbounds, rawRoute);
   final String directTag;
   if (hasOutboundTag('direct')) {
     directTag = 'direct';
@@ -647,6 +647,30 @@ String ensureUserRouteRules(
   ];
   root['route'] = route;
   return const JsonEncoder.withIndent('  ').convert(root);
+}
+
+/// The outbound tag a `proxy`-routed user rule targets in [outbounds]:
+/// the limiter wrapper that `route.final` names (so rule-routed traffic
+/// stays beneath the limiter), else the `proxy` selector, else the string
+/// `route.final` itself, else 'proxy'.
+String _routeProxyTag(List<Object?> outbounds, Object? rawRoute) {
+  final Object? rawFinal = rawRoute is Map ? rawRoute['final'] : null;
+  if (rawFinal is String) {
+    for (final Object? entry in outbounds) {
+      if (entry is Map &&
+          entry['tag'] == rawFinal &&
+          entry['type'] is String &&
+          _limiterTypes.contains(entry['type'])) {
+        return rawFinal;
+      }
+    }
+  }
+  bool hasTag(String tag) =>
+      outbounds.any((Object? entry) => entry is Map && entry['tag'] == tag);
+  if (hasTag('proxy')) {
+    return 'proxy';
+  }
+  return rawFinal is String ? rawFinal : 'proxy';
 }
 
 /// Returns [config] with a FIRST `route.rules` entry
@@ -943,14 +967,19 @@ bool _hasPositivePaddingBound(Object? bound) {
 ///   the retag when they name a known source tag; anything else passes
 ///   through verbatim.
 /// - The rule TARGET tag per profile, first match wins: (1) the retag of
-///   a source outbound originally tagged 'proxy'; (2) the retag of the
+///   the source's `route.final` when it names a limiter wrapper
+///   (`bandwidth-limiter`/`connection-limiter`/`traffic-limiter`/
+///   `rate-limiter`) - the copied chain keeps the limiter in front of the
+///   chosen proxy; (2) the retag of
+///   a source outbound originally tagged 'proxy'; (3) the retag of the
 ///   source's `route.final` when that is a string naming a source
-///   outbound tag; (3) otherwise a fresh selector outbound with
+///   outbound tag; (4) otherwise a fresh selector outbound with
 ///   `type: selector`, `tag: ghost-prof-<san>`, `outbounds` = the retags
 ///   of all non-envelope entries in original order and `default` = the
 ///   first of them; non-envelope meaning a type outside
-///   selector/urltest/direct/block/dns. The selector form requires at
-///   least one non-envelope entry, else the profile is skipped.
+///   selector/urltest/direct/block/dns and the limiter layers. The selector
+///   form requires at least one non-envelope entry, else the profile is
+///   skipped.
 /// - Collision policy: when the target tag or ANY retagged tag already
 ///   exists among the target config's outbound tags (including tags
 ///   injected for earlier profiles of this call), the WHOLE profile is
@@ -1073,7 +1102,22 @@ bool _hasPositivePaddingBound(Object? bound) {
         sourceFinal is String && retags.containsKey(sourceFinal)
         ? sourceFinal
         : null;
-    if (retags.containsKey('proxy')) {
+    // A source whose route enters through a limiter wrapper must be reached
+    // at that wrapper, not at the `proxy` selector behind it: pointing the
+    // rule at the retagged `proxy` would bypass the copied limiter layer.
+    String? wrapperEntrySourceTag;
+    if (finalSourceTag != null) {
+      for (final Map<String, Object?> entry in sourceOutbounds) {
+        if (entry['tag'] == finalSourceTag &&
+            _limiterTypes.contains(entry['type'])) {
+          wrapperEntrySourceTag = finalSourceTag;
+          break;
+        }
+      }
+    }
+    if (wrapperEntrySourceTag != null) {
+      targetTag = retags[wrapperEntrySourceTag]!;
+    } else if (retags.containsKey('proxy')) {
       targetTag = retags['proxy']!;
     } else if (finalSourceTag != null) {
       targetTag = retags[finalSourceTag]!;
@@ -1118,13 +1162,29 @@ bool _hasPositivePaddingBound(Object? bound) {
 
 /// Outbound types that are routing envelopes rather than real leaves: a
 /// fresh selector target tag (see [injectRouteProfileOutbounds]) skips
-/// these and points at first-class outbound entries only.
+/// these and points at first-class outbound entries only. The
+/// sing-box-extended limiter layers belong here too: they are routing
+/// wrappers, not selectable proxy leaves.
 const Set<String> _envelopeTypes = <String>{
   'selector',
   'urltest',
   'direct',
   'block',
   'dns',
+  'bandwidth-limiter',
+  'connection-limiter',
+  'traffic-limiter',
+  'rate-limiter',
+};
+
+/// sing-box-extended limiter layers whose string references (`route.final`,
+/// `route.rules[].outbound`) must follow a tag retag when a profile's
+/// outbounds are copied into another config.
+const Set<String> _limiterTypes = <String>{
+  'bandwidth-limiter',
+  'connection-limiter',
+  'traffic-limiter',
+  'rate-limiter',
 };
 
 /// Replaces every run of characters outside `A-Za-z0-9_-` with a single
@@ -1153,7 +1213,10 @@ Object? _deepCopyJson(Object? value) {
 /// retag mapped for its source tag, and rewrites the string entries of a
 /// selector/urltest `outbounds` list plus its `default` string to the
 /// retag when they name a known source tag (unknown entries pass through
-/// verbatim).
+/// verbatim). Limiter wrappers additionally have their `route.final` and
+/// every string `route.rules[].outbound` rewritten through [retags], so a
+/// copied limiter chain keeps pointing at the copied outbounds instead of
+/// dangling at the source config's tags.
 Map<String, Object?> _retaggedOutboundCopy(
   Map<String, Object?> outbound,
   Map<String, String> retags,
@@ -1175,6 +1238,37 @@ Map<String, Object?> _retaggedOutboundCopy(
     if (rawDefault is String && retags.containsKey(rawDefault)) {
       copy['default'] = retags[rawDefault];
     }
+  } else if (type is String && _limiterTypes.contains(type)) {
+    final Object? rawRoute = copy['route'];
+    if (rawRoute is Map) {
+      final Map<String, Object?> route = Map<String, Object?>.from(rawRoute);
+      final Object? rawFinal = route['final'];
+      if (rawFinal is String && retags.containsKey(rawFinal)) {
+        route['final'] = retags[rawFinal];
+      }
+      final Object? rawRules = route['rules'];
+      if (rawRules is List) {
+        route['rules'] = <Object?>[
+          for (final Object? rule in rawRules)
+            rule is Map ? _retagRuleOutbound(rule, retags) : rule,
+        ];
+      }
+      copy['route'] = route;
+    }
+  }
+  return copy;
+}
+
+/// Shallow copy of one `route.rules` entry with its string `outbound`
+/// rewritten through [retags] when it names a known source tag.
+Map<String, Object?> _retagRuleOutbound(
+  Map<Object?, Object?> rule,
+  Map<String, String> retags,
+) {
+  final Map<String, Object?> copy = Map<String, Object?>.from(rule);
+  final Object? outbound = copy['outbound'];
+  if (outbound is String && retags.containsKey(outbound)) {
+    copy['outbound'] = retags[outbound];
   }
   return copy;
 }

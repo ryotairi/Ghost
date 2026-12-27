@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'profile_store.dart';
+import 'server_selection.dart';
 
 /// Native Android QR/share bridge registered by MainActivity.
 const MethodChannel _sharingChannel = MethodChannel('ghost_proxy/sharing');
@@ -71,12 +72,21 @@ String? shareLinkForProfile(Profile profile) {
     'block',
     'dns',
     'reject',
+    // sing-box-extended limiter layers: routing wrappers, not shareable
+    // endpoints (they carry no server address).
+    'bandwidth-limiter',
+    'connection-limiter',
+    'traffic-limiter',
+    'rate-limiter',
   };
   final List<Map<String, Object?>> selectable = leaves.where((
     Map<String, Object?> item,
   ) {
     final String type = '${item['type'] ?? ''}'.toLowerCase();
-    return type.isNotEmpty && !envelopes.contains(type);
+    final String tag = '${item['tag'] ?? ''}';
+    return type.isNotEmpty &&
+        !envelopes.contains(type) &&
+        !isHiddenServerTag(tag);
   }).toList();
   if (selectable.isEmpty) return null;
   final String wanted = profile.selectedServer.trim();

@@ -78,6 +78,14 @@ class _DashboardPageState extends State<DashboardPage> {
   /// defaults to [AppSettings.defaultDelayTestUrl]).
   static const int _subscriptionTestConcurrency = 6;
 
+  /// Result reported when a limiter wrapper's chain has no testable hop
+  /// (see [delayProbeTagForServer]): the badge only renders the failure
+  /// state, so the message is diagnostic.
+  static const DelayResult _untestableDelay = DelayResult(
+    success: false,
+    message: 'This layer has no testable outbound behind it.',
+  );
+
   /// Latest per-tag delay measurements for the ACTIVE profile's picker rows.
   final Map<String, DelayResult> _delays = <String, DelayResult>{};
 
@@ -156,7 +164,10 @@ class _DashboardPageState extends State<DashboardPage> {
   /// page's per-member measurement, without the test-all machinery): calls
   /// [ClashApiClient.getProxyDelay] for the tapped row's tag while the
   /// tunnel is live and the row's profile is STILL the active one, then
-  /// parks the result for [ServerSelectionView]'s badge.
+  /// parks the result for [ServerSelectionView]'s badge. Limiter wrapper
+  /// rows are probed through their first testable hop
+  /// ([delayProbeTagForServer]) because a direct delay test would crash the
+  /// engine; the result is still stored under the row's own tag.
   ///
   /// Every post-await state write re-validates mounted, the captured client
   /// and the active profile id, so a completion that races a tunnel restart
@@ -181,11 +192,20 @@ class _DashboardPageState extends State<DashboardPage> {
     setState(() {
       _testing.add(tag);
     });
+    // A limiter wrapper cannot be delay-tested directly (the engine can
+    // crash on the missing inbound flow metadata); probe the first real hop
+    // of its chain and park the result under the wrapper's own tag. The
+    // persisted server selection is applied first so a custom config's
+    // chain resolves exactly like the running engine.
+    final String resolvedConfig = ensureSelectedServer(
+      profile.rawConfig,
+      selectedServer: profile.selectedServer,
+    );
+    final String? probeTag = delayProbeTagForServer(resolvedConfig, tag);
     try {
-      final DelayResult result = await client.getProxyDelay(
-        tag,
-        url: delayTestUrl,
-      );
+      final DelayResult result = probeTag == null
+          ? _untestableDelay
+          : await client.getProxyDelay(probeTag, url: delayTestUrl);
       if (!_validCompletion(connection, client, profiles, profile.id)) {
         return;
       }
@@ -230,6 +250,17 @@ class _DashboardPageState extends State<DashboardPage> {
     setState(() {
       _testing.addAll(queue.map((ProfileServer server) => server.tag));
     });
+    // Resolve wrapper tags once for the whole batch: the actual probe goes
+    // to the first testable hop, the result is stored under the row's tag.
+    // The persisted selection is applied first so the chain matches the
+    // running engine.
+    final Map<String, String?> probeTags = delayProbeTagsForServers(
+      ensureSelectedServer(
+        profile.rawConfig,
+        selectedServer: profile.selectedServer,
+      ),
+      queue.map((ProfileServer server) => server.tag),
+    );
     final int workers = queue.length < _subscriptionTestConcurrency
         ? queue.length
         : _subscriptionTestConcurrency;
@@ -243,6 +274,7 @@ class _DashboardPageState extends State<DashboardPage> {
           connection,
           profiles,
           delayTestUrl,
+          probeTags,
         ),
     ]);
   }
@@ -307,6 +339,7 @@ class _DashboardPageState extends State<DashboardPage> {
     ConnectionController connection,
     ProfilesController profiles,
     String delayTestUrl,
+    Map<String, String?> probeTags,
   ) async {
     for (
       int index = offset;
@@ -314,11 +347,11 @@ class _DashboardPageState extends State<DashboardPage> {
       index += _subscriptionTestConcurrency
     ) {
       final String tag = queue[index].tag;
+      final String? probeTag = probeTags[tag];
       try {
-        final DelayResult result = await client.getProxyDelay(
-          tag,
-          url: delayTestUrl,
-        );
+        final DelayResult result = probeTag == null
+            ? _untestableDelay
+            : await client.getProxyDelay(probeTag, url: delayTestUrl);
         if (!_validCompletion(connection, client, profiles, profile.id)) return;
         setState(() {
           _delays[tag] = result;
