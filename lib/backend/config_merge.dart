@@ -209,6 +209,7 @@ String ensureConnectionConfig(
   Map<String, String> routeProfileTags = const <String, String>{},
   bool sniff = false,
   bool dnsHijack = false,
+  String qwdttDeviceID = '',
 }) {
   // The padding repair runs FIRST so even a broken transport inside an
   // otherwise-unparseable-later config gets fixed before any other step
@@ -246,10 +247,13 @@ String ensureConnectionConfig(
   );
   final String withHijack = ensureDnsHijack(withRules, dnsHijack: dnsHijack);
   final String withSniff = ensureSniffRule(withHijack, sniff: sniff);
-  return ensureDnsSection(
-    withSniff,
-    dnsServers: dnsServers,
-    dnsStrategy: dnsStrategy,
+  return ensureQwdttDeviceID(
+    ensureDnsSection(
+      withSniff,
+      dnsServers: dnsServers,
+      dnsStrategy: dnsStrategy,
+    ),
+    qwdttDeviceID,
   );
 }
 
@@ -362,6 +366,7 @@ String ensureAndroidVpnConfig(
   Map<String, String> routeProfileTags = const <String, String>{},
   bool sniff = false,
   bool dnsHijack = false,
+  String qwdttDeviceID = '',
 }) {
   return ensureConnectionConfig(
     config,
@@ -376,6 +381,7 @@ String ensureAndroidVpnConfig(
     routeProfileTags: routeProfileTags,
     sniff: sniff,
     dnsHijack: dnsHijack,
+    qwdttDeviceID: qwdttDeviceID,
   );
 }
 
@@ -795,6 +801,62 @@ String ensureSniffRule(String config, {required bool sniff}) {
     ...rules,
   ];
   root['route'] = route;
+  return const JsonEncoder.withIndent('  ').convert(root);
+}
+
+/// Returns [config] with a stable qWDTT `device_id` written into every
+/// `type: "qwdtt"` outbound/endpoint that does not already carry one.
+///
+/// qWDTT servers bind a connection password to the first device id they see,
+/// so a random per-process id (sing-box's fallback when `device_id` is
+/// absent) makes every app restart or probe look like a second device. The
+/// caller passes the app's install-wide identity so the server keeps seeing
+/// the same device. An explicit non-blank `device_id` in the profile is
+/// never overwritten. Input that does not parse as a JSON object (or a
+/// blank [deviceID]) is returned verbatim.
+String ensureQwdttDeviceID(String config, String deviceID) {
+  final String id = deviceID.trim();
+  if (id.isEmpty) {
+    return config;
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(config);
+  } on FormatException {
+    return config;
+  }
+  if (decoded is! Map) {
+    return config;
+  }
+  final Map<String, Object?> root = Map<String, Object?>.from(decoded);
+  bool changed = false;
+  for (final String key in <String>['outbounds', 'endpoints']) {
+    final Object? value = root[key];
+    if (value is! List) {
+      continue;
+    }
+    final List<Object?> entries = List<Object?>.from(value);
+    for (int index = 0; index < entries.length; index++) {
+      final Object? entry = entries[index];
+      if (entry is! Map || entry['type'] != 'qwdtt') {
+        continue;
+      }
+      final Object? existing = entry['device_id'];
+      if (existing is String && existing.trim().isNotEmpty) {
+        continue;
+      }
+      final Map<String, Object?> updated = Map<String, Object?>.from(entry);
+      updated['device_id'] = id;
+      entries[index] = updated;
+      changed = true;
+    }
+    if (changed) {
+      root[key] = entries;
+    }
+  }
+  if (!changed) {
+    return config;
+  }
   return const JsonEncoder.withIndent('  ').convert(root);
 }
 

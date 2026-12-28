@@ -38,6 +38,8 @@ IconData proxyTypeIcon(String type) {
       return Icons.dns_outlined;
     case 'ssh':
       return Icons.terminal;
+    case 'qwdtt':
+      return Icons.vpn_lock_outlined;
     default:
       return Icons.public;
   }

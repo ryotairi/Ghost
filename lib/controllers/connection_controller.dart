@@ -34,6 +34,11 @@ typedef SingboxBinaryResolver = String? Function();
 /// the desktop sing-box subprocess. Injectable so tests can force a branch.
 typedef VpnChannelPredicate = bool Function();
 
+/// Resolves the stable, install-wide qWDTT device id. qWDTT binds a
+/// connection password to the first device id the server sees, so both the
+/// real tunnel and offline probe configs must present the same value.
+typedef QwdttDeviceIDResolver = String Function()?;
+
 /// Default branch: Android drives the tunnel through the `ghost_proxy/vpn`
 /// MethodChannel; desktop platforms spawn the sing-box binary.
 bool defaultUseVpnChannel() => Platform.isAndroid;
@@ -55,6 +60,7 @@ class ConnectionController extends ChangeNotifier {
     this.windowsPrivileges = const WindowsPrivileges(),
     this.apiReadinessTimeout = const Duration(seconds: 15),
     this.vpnStatusPollInterval = const Duration(seconds: 2),
+    this.qwdttDeviceID,
   }) : _vpnBridgeOverride = vpnBridge,
        capabilities = capabilities ?? PlatformCapabilities.current {
     // Drain the native libbox log stream from app startup (not only after
@@ -83,6 +89,7 @@ class ConnectionController extends ChangeNotifier {
     _probeRunner = ServerProbeRunner(
       engineFactory: _createProbeEngine,
       readinessTimeout: apiReadinessTimeout,
+      qwdttDeviceID: qwdttDeviceID,
     );
     // Reconciliation covers the opposite desync: the Android foreground
     // service keeps running across an engine restart, so this fresh
@@ -118,6 +125,10 @@ class ConnectionController extends ChangeNotifier {
 
   /// Administrator check for Windows TUN mode. Injectable for tests.
   final WindowsPrivileges windowsPrivileges;
+
+  /// Resolves the stable qWDTT device id for both live connections and
+  /// probe engines; null leaves sing-box's random per-process fallback.
+  final QwdttDeviceIDResolver qwdttDeviceID;
 
   /// Password prompt used when Linux TUN mode needs sudo without cached
   /// credentials. Wired by the UI shell (see `GhostShell`); returning null
@@ -1293,6 +1304,7 @@ class ConnectionController extends ChangeNotifier {
         routeProfileTags: routeProfileTags,
         sniff: appSettings.sniffEnabled,
         dnsHijack: appSettings.dnsHijack,
+        qwdttDeviceID: qwdttDeviceID?.call() ?? '',
       ),
       warp: appSettings.warp,
       routingRules: appSettings.routingRules,
@@ -1369,6 +1381,7 @@ class ConnectionController extends ChangeNotifier {
         routeProfileTags: routeProfileTags,
         sniff: appSettings.sniffEnabled,
         dnsHijack: appSettings.dnsHijack,
+        qwdttDeviceID: qwdttDeviceID?.call() ?? '',
       ),
       warp: appSettings.warp,
       routingRules: appSettings.routingRules,

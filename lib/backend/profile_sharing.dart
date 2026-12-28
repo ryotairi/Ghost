@@ -101,6 +101,7 @@ String? shareLinkForProfile(Profile profile) {
 
 String? _outboundUri(Map<String, Object?> outbound) {
   final String type = '${outbound['type'] ?? ''}'.toLowerCase();
+  if (type == 'qwdtt') return _qwdttUri(outbound);
   final String server = '${outbound['server'] ?? ''}'.trim();
   final int? port = _int(outbound['server_port'] ?? outbound['port']);
   if (server.isEmpty) return null;
@@ -197,6 +198,41 @@ String? _outboundUri(Map<String, Object?> outbound) {
   if (user.isEmpty) return null;
   return '$type://${Uri.encodeComponent(user)}@$host:$sharePort'
       '${_query(query)}${_fragment(name)}';
+}
+
+/// qWDTT profiles identify their server with `peer` (host:port) and expose
+/// `password`, `workers`, `vk_hashes`, `mode` and `no_dtls` instead of the
+/// generic `server`/`server_port` pair, so they need their own exporter.
+String? _qwdttUri(Map<String, Object?> outbound) {
+  final String peer = '${outbound['peer'] ?? ''}'.trim();
+  final String password = '${outbound['password'] ?? ''}'.trim();
+  if (peer.isEmpty || password.isEmpty) return null;
+  String host = peer;
+  int port = 56000;
+  final int colon = peer.lastIndexOf(':');
+  if (colon > 0) {
+    final int? parsed = int.tryParse(peer.substring(colon + 1));
+    if (parsed != null && parsed > 0) {
+      host = peer.substring(0, colon);
+      port = parsed;
+    }
+  }
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  final String name = '${outbound['tag'] ?? 'qwdtt'}'.trim();
+  final Map<String, String> query = <String, String>{
+    'name': name,
+    'peer': host.contains(':') ? '[$host]:$port' : '$host:$port',
+    'pass': password,
+  };
+  _put(query, 'workers', outbound['workers']);
+  _putList(query, 'hashes', outbound['vk_hashes']);
+  if ('${outbound['mode'] ?? ''}'.toLowerCase() == 'raw') {
+    query['mode'] = 'raw';
+  }
+  if (outbound['no_dtls'] == true) query['no_dtls'] = '1';
+  return 'qwdtt://config${_query(query)}';
 }
 
 /// Engine default port for outbound types whose link form may omit the port;

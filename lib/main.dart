@@ -52,6 +52,9 @@ Future<void> main() async {
     profiles: profilesController,
     settings: settingsController,
     logs: logsController,
+    // qWDTT binds a password to a device id; reuse the install identity so
+    // app restarts and offline probes keep the same server-side device.
+    qwdttDeviceID: () => deviceIdentityController.identity.hwid,
   );
 
   await Future.wait(<Future<void>>[

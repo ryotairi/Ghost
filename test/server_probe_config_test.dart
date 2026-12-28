@@ -100,4 +100,53 @@ void main() {
       throwsFormatException,
     );
   });
+
+  _qwdttDeviceIDTests();
+}
+
+void _qwdttDeviceIDTests() {
+  group('qWDTT device id', () {
+    Profile qwdttProfile({String deviceID = ''}) {
+      final String idField = deviceID.isEmpty ? '' : ',"device_id":"$deviceID"';
+      return _profile(
+        '{"outbounds":[{"type":"qwdtt","tag":"qw",'
+        '"peer":"1.2.3.4:56000","password":"secret"$idField}]}',
+      );
+    }
+
+    Map<String, Object?> qwdttOutbound(String config) {
+      return (_decode(config)['outbounds']! as List)
+          .cast<Map<String, Object?>>()
+          .firstWhere((Map<String, Object?> entry) => entry['type'] == 'qwdtt');
+    }
+
+    test('injects the install-wide id into qwdtt outbounds', () {
+      final String config = buildServerProbeConfig(
+        qwdttProfile(),
+        apiPort: 19090,
+        apiSecret: 'secret',
+        qwdttDeviceID: 'install-id',
+      );
+      expect(qwdttOutbound(config)['device_id'], 'install-id');
+    });
+
+    test('keeps an explicit profile device id', () {
+      final String config = buildServerProbeConfig(
+        qwdttProfile(deviceID: 'profile-id'),
+        apiPort: 19090,
+        apiSecret: 'secret',
+        qwdttDeviceID: 'install-id',
+      );
+      expect(qwdttOutbound(config)['device_id'], 'profile-id');
+    });
+
+    test('does nothing without an id', () {
+      final String config = buildServerProbeConfig(
+        qwdttProfile(),
+        apiPort: 19090,
+        apiSecret: 'secret',
+      );
+      expect(qwdttOutbound(config).containsKey('device_id'), isFalse);
+    });
+  });
 }

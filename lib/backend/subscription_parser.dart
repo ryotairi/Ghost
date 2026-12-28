@@ -151,6 +151,8 @@ const Set<String> _supportedTypes = <String>{
   // sing-box-extended native outbound; imported verbatim with its
   // room_url/key/transport/device_id and tuning fields.
   'jitsi',
+  // Native qWDTT client outbound (TURN + RTP-obfs + WireGuard/raw).
+  'qwdtt',
   // sing-box-extended native DNS-tunnel outbound; imported verbatim with
   // its domain/resolvers and tuning fields. TLS is mandatory and the
   // outbound is TCP-only.
@@ -935,6 +937,138 @@ Uint8List? _tryDecodeBase64Bytes(String input) {
   }
 }
 
+/// True when a JSON object carries the qWDTT profile fields exported by the
+/// qWDTT app (`peer` plus `password`/`pass`/`hashes`) and no sing-box `type`.
+bool _looksLikeQwdttProfile(Map<String, Object?> entry) {
+  if (entry['type'] is String || entry['protocol'] is String) {
+    return false;
+  }
+  final Object? peer = entry['peer'] ?? entry['server'];
+  if (peer is! String || peer.trim().isEmpty) {
+    return false;
+  }
+  return entry.containsKey('password') ||
+      entry.containsKey('pass') ||
+      entry.containsKey('hashes') ||
+      entry.containsKey('vkHashes');
+}
+
+/// Splits the qWDTT `hashes` field (a comma/space separated string, or a
+/// JSON array) into individual VK call hashes.
+List<String> _qwdttHashes(Object? value) {
+  final List<String> values = <String>[];
+  if (value is List) {
+    for (final Object? item in value) {
+      if (item is String && item.trim().isNotEmpty) {
+        values.add(item.trim());
+      }
+    }
+    return values;
+  }
+  if (value is String) {
+    for (final String part in value.split(RegExp(r'[,;\s]+'))) {
+      if (part.trim().isNotEmpty) {
+        values.add(part.trim());
+      }
+    }
+  }
+  return values;
+}
+
+/// Adds a port to a qWDTT peer when the profile stores only a host, matching
+/// the qWDTT app's `PeerAddress.ensurePort` behavior.
+String _qwdttPeerWithPort(String peer, Object? portValue) {
+  final String trimmed = peer.trim();
+  if (trimmed.startsWith('[')) {
+    final int close = trimmed.indexOf(']');
+    if (close > 0 && trimmed.substring(close + 1).startsWith(':')) {
+      return trimmed;
+    }
+    final int port = _toInt(portValue) ?? 56000;
+    return '${trimmed.substring(0, close + 1)}:${port.clamp(1, 65535)}';
+  }
+  final int colon = trimmed.lastIndexOf(':');
+  if (colon > 0 && int.tryParse(trimmed.substring(colon + 1)) != null) {
+    return trimmed;
+  }
+  final int port = _toInt(portValue) ?? 56000;
+  return '$trimmed:${port.clamp(1, 65535)}';
+}
+
+/// Normalizes the qWDTT app's connection mode names to the native outbound's
+/// `wg`/`raw`. The app stores raw mode as `rawtun` (and the Go client accepts
+/// that spelling), while links written by this app use `raw`.
+String _qwdttMode(String mode) {
+  switch (mode.trim().toLowerCase()) {
+    case 'raw':
+    case 'rawtun':
+    case 'raw_tun':
+      return 'raw';
+    default:
+      return 'wg';
+  }
+}
+
+/// Maps a qWDTT profile object (link or subscription JSON) to the native
+/// `qwdtt` outbound. VK call hashes are imported for diagnostics but the
+/// native client currently uses the VK Teams guest credential flow.
+void _mapQwdttProfile(
+  Map<String, Object?> profile,
+  int index,
+  _ExtractState state,
+) {
+  final Object? rawPeer = profile['peer'] ?? profile['server'];
+  final String peer = rawPeer is String ? rawPeer.trim() : '';
+  if (peer.isEmpty) {
+    state.warnings.add('Skipped qWDTT profile ${index + 1}: missing peer.');
+    return;
+  }
+  final String name = _string(profile['name']).trim().isEmpty
+      ? 'qwdtt-${index + 1}'
+      : _string(profile['name']).trim();
+  final String password = _string(profile['password']).isNotEmpty
+      ? _string(profile['password'])
+      : _string(profile['pass']);
+  if (password.isEmpty) {
+    state.warnings.add('Skipped qWDTT profile "$name": missing password.');
+    return;
+  }
+  final Object? portValue =
+      profile['dtls_port'] ?? profile['server_port'] ?? profile['port'];
+  final int requestedWorkers =
+      _toInt(profile['workers']) ?? _toInt(profile['workersPerHash']) ?? 9;
+  final int workers = requestedWorkers.clamp(1, 10);
+  if (requestedWorkers > workers) {
+    state.warnings.add(
+      'qWDTT profile "$name": workers capped at $workers (TURN quota).',
+    );
+  }
+  final List<String> hashes = _qwdttHashes(
+    profile['hashes'] ?? profile['vkHashes'],
+  );
+  final String mode = _string(profile['mode']).trim().toLowerCase();
+  final Map<String, Object?> outbound = <String, Object?>{
+    'type': 'qwdtt',
+    'tag': name,
+    'peer': _qwdttPeerWithPort(peer, portValue),
+    'password': password,
+    'workers': workers,
+    'mode': _qwdttMode(mode),
+    'vk_auth': 'teams',
+  };
+  if (profile['no_dtls'] == true || profile['notls'] == true) {
+    outbound['no_dtls'] = true;
+  }
+  if (hashes.isNotEmpty) {
+    outbound['vk_hashes'] = hashes;
+    state.warnings.add(
+      'qWDTT profile "$name": VK call hashes are imported but the native '
+      'client uses the VK Teams guest credential flow.',
+    );
+  }
+  state.proxies.add(ParsedProxy(name: name, type: 'qwdtt', outbound: outbound));
+}
+
 /// Routes whole-text JSON into proxy extraction.
 void _extractFromJson(Object? decoded, _ExtractState state) {
   if (decoded is List) {
@@ -943,7 +1077,12 @@ void _extractFromJson(Object? decoded, _ExtractState state) {
       if (entry is String) {
         _parseShareLink(entry, state);
       } else if (entry is Map) {
-        _mapProxyObject(Map<String, Object?>.from(entry), i, state);
+        final Map<String, Object?> object = Map<String, Object?>.from(entry);
+        if (_looksLikeQwdttProfile(object)) {
+          _mapQwdttProfile(object, i, state);
+        } else {
+          _mapProxyObject(object, i, state);
+        }
       } else if (entry != null) {
         state.warnings.add('Skipped JSON entry ${i + 1}: unsupported value.');
       }
@@ -954,8 +1093,33 @@ void _extractFromJson(Object? decoded, _ExtractState state) {
     state.warnings.add('Unsupported JSON content.');
     return;
   }
-  final Object? outbounds = decoded['outbounds'];
-  final Object? endpoints = decoded['endpoints'];
+  final Map<String, Object?> root = Map<String, Object?>.from(decoded);
+  if (_looksLikeQwdttProfile(root)) {
+    _mapQwdttProfile(root, 0, state);
+    return;
+  }
+  final Object? profileList = root['profiles'] ?? root['servers'];
+  if (profileList is List) {
+    bool imported = false;
+    for (int i = 0; i < profileList.length; i++) {
+      final Object? entry = profileList[i];
+      if (entry is Map) {
+        final Map<String, Object?> object = Map<String, Object?>.from(entry);
+        if (_looksLikeQwdttProfile(object)) {
+          _mapQwdttProfile(object, i, state);
+          imported = true;
+        } else {
+          _mapProxyObject(object, i, state);
+          imported = true;
+        }
+      }
+    }
+    if (imported) {
+      return;
+    }
+  }
+  final Object? outbounds = root['outbounds'];
+  final Object? endpoints = root['endpoints'];
   bool handled = false;
   if (outbounds is List) {
     handled = true;
@@ -970,8 +1134,8 @@ void _extractFromJson(Object? decoded, _ExtractState state) {
       }
     }
   } else if (endpoints is! List &&
-      (decoded['protocol'] is String || decoded['type'] is String)) {
-    _mapProxyObject(Map<String, Object?>.from(decoded), 0, state);
+      (root['protocol'] is String || root['type'] is String)) {
+    _mapProxyObject(root, 0, state);
     return;
   }
   if (endpoints is List) {
@@ -995,7 +1159,7 @@ void _extractFromJson(Object? decoded, _ExtractState state) {
   // kept even when it names a proxy, so [buildSingboxConfig] can preserve the
   // caller's explicit entry point instead of substituting the `proxy`
   // selector.
-  final Object? route = decoded['route'];
+  final Object? route = root['route'];
   final Object? finalValue = route is Map ? route['final'] : null;
   if (finalValue is String && finalValue.trim().isNotEmpty) {
     state.routeFinal = finalValue;
@@ -1467,6 +1631,12 @@ String _decodeComponent(String value) {
 
 /// Dispatches one share link by scheme.
 void _parseShareLink(String line, _ExtractState state) {
+  // qWDTT uses `qwdtt:config?...` in some exports and `qwdtt://config?...`
+  // in others; normalize the former so the shared link splitter sees an
+  // authority component.
+  if (line.startsWith('qwdtt:config')) {
+    line = line.replaceFirst('qwdtt:config', 'qwdtt://config');
+  }
   final int schemeEnd = line.indexOf('://');
   if (schemeEnd <= 0) {
     state.warnings.add('Skipped unparsable line: "${_snippet(line)}".');
@@ -1530,11 +1700,70 @@ void _parseShareLink(String line, _ExtractState state) {
       _parseSsh(line, state.proxies, state.warnings);
     case 'ghost':
       _parseGhostLink(line, state);
+    case 'qwdtt':
+      _parseQwdttLink(line, state);
     case 'ssr':
       state.warnings.add('ssr share links are not supported; skipped.');
     default:
       state.warnings.add('Skipped link with unsupported scheme "$scheme".');
   }
+}
+
+/// `qwdtt://config?...` / `qwdtt:config?...` profile links. The qWDTT app
+/// exports `name`, `peer`, `hashes`, `workers`, `port`, `pass` and `dk`;
+/// `port` is the app's local listen port, not the server port, so it is not
+/// mapped to the outbound.
+void _parseQwdttLink(String line, _ExtractState state) {
+  final _Link? link = _splitLink(line);
+  if (link == null) {
+    state.warnings.add('Skipped unparsable qWDTT link.');
+    return;
+  }
+  final Map<String, String> query = link.query;
+  final String peer = (query['peer'] ?? '').trim();
+  if (peer.isEmpty) {
+    state.warnings.add('Skipped qWDTT link: missing peer.');
+    return;
+  }
+  final String password = (query['pass'] ?? query['password'] ?? '').trim();
+  if (password.isEmpty) {
+    state.warnings.add('Skipped qWDTT link: missing password.');
+    return;
+  }
+  final String name = (query['name'] ?? '').trim().isEmpty
+      ? 'qwdtt'
+      : query['name']!.trim();
+  final int requestedWorkers = int.tryParse(query['workers'] ?? '') ?? 9;
+  final int workers = requestedWorkers.clamp(1, 10);
+  if (requestedWorkers > workers) {
+    state.warnings.add(
+      'qWDTT link "$name": workers capped at $workers (TURN quota).',
+    );
+  }
+  final List<String> hashes = _qwdttHashes(query['hashes']);
+  final Map<String, Object?> outbound = <String, Object?>{
+    'type': 'qwdtt',
+    'tag': name,
+    'peer': _qwdttPeerWithPort(
+      peer,
+      query['dtls_port'] ?? query['server_port'],
+    ),
+    'password': password,
+    'workers': workers,
+    'mode': _qwdttMode((query['mode'] ?? '').toLowerCase()),
+    'vk_auth': 'teams',
+  };
+  if (query['no_dtls'] == '1' || query['no_dtls'] == 'true') {
+    outbound['no_dtls'] = true;
+  }
+  if (hashes.isNotEmpty) {
+    outbound['vk_hashes'] = hashes;
+    state.warnings.add(
+      'qWDTT link "$name": VK call hashes are imported but the native '
+      'client uses the VK Teams guest credential flow.',
+    );
+  }
+  state.proxies.add(ParsedProxy(name: name, type: 'qwdtt', outbound: outbound));
 }
 
 /// `ghost://<payload>` links carry either one outbound object or a whole

@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import 'config_merge.dart';
 import 'profile_config_trust.dart';
 import 'profile_store.dart';
 import 'server_selection.dart';
@@ -29,6 +30,7 @@ String buildServerProbeConfig(
   Profile profile, {
   required int apiPort,
   required String apiSecret,
+  String qwdttDeviceID = '',
 }) {
   final String trusted = trustedConfigForConnection(profile);
   final String selected = ensureSelectedServer(
@@ -68,5 +70,8 @@ String buildServerProbeConfig(
     },
   };
 
-  return const JsonEncoder.withIndent('  ').convert(root);
+  return ensureQwdttDeviceID(
+    const JsonEncoder.withIndent('  ').convert(root),
+    qwdttDeviceID,
+  );
 }

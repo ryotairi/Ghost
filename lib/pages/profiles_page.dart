@@ -142,9 +142,10 @@ Future<void> _scanProfileQr(BuildContext context) async {
   final bool remote =
       value.startsWith('https://') || value.startsWith('http://');
   final bool proxy = RegExp(
-    r'^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|tuic5|socks|socks4|socks5|http|https|wireguard|wg|awg|vpn|masque|slipstream|dnstt|ssh|ghost)://',
+    r'^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|tuic5|socks|socks4|socks5|http|https|wireguard|wg|awg|vpn|masque|slipstream|dnstt|ssh|ghost|qwdtt)://',
     caseSensitive: false,
-  ).hasMatch(value);
+  ).hasMatch(value) ||
+      value.toLowerCase().startsWith('qwdtt:config');
   if (!remote && !proxy) {
     ScaffoldMessenger.of(
       context,

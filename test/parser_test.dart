@@ -1791,6 +1791,133 @@ void main() {
     });
   });
 
+  group('qWDTT', () {
+    test('link with // is mapped to a native qwdtt outbound', () {
+      final ParseResult result = parseSubscriptionContent(
+        'qwdtt://config?name=Free&peer=1.2.3.4&hashes=h1,h2'
+        '&workers=9&port=9000&pass=secret&dk=diag',
+      );
+
+      expect(result.warnings, isNotEmpty);
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'qwdtt');
+      expect(proxy.name, 'Free');
+      expect(proxy.outbound['type'], 'qwdtt');
+      expect(proxy.outbound['peer'], '1.2.3.4:56000');
+      expect(proxy.outbound['password'], 'secret');
+      expect(proxy.outbound['workers'], 9);
+      expect(proxy.outbound['mode'], 'wg');
+      expect(proxy.outbound['vk_auth'], 'teams');
+      expect(proxy.outbound['vk_hashes'], <String>['h1', 'h2']);
+    });
+
+    test('qwdtt:config without // is accepted', () {
+      final ParseResult result = parseSubscriptionContent(
+        'qwdtt:config?name=Short&peer=1.2.3.4:443&pass=p&workers=18',
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.outbound['peer'], '1.2.3.4:443');
+      expect(proxy.outbound['workers'], 10);
+      expect(proxy.outbound['mode'], 'wg');
+    });
+
+    test('subscription profiles JSON is imported', () {
+      final ParseResult result = parseSubscriptionContent(
+        jsonEncode(<String, Object?>{
+          'subscriptionName': 'qwdtt',
+          'trafficUsedMb': 1,
+          'trafficLimitMb': 100,
+          'profiles': <Object?>[
+            <String, Object?>{
+              'name': 'Free',
+              'peer': '1.2.3.4:56000',
+              'hashes': 'h1,h2',
+              'workers': 9,
+              'pass': 'secret',
+            },
+          ],
+        }),
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'qwdtt');
+      expect(proxy.outbound['type'], 'qwdtt');
+      expect(proxy.outbound['peer'], '1.2.3.4:56000');
+      expect(proxy.outbound['password'], 'secret');
+      expect(proxy.outbound['vk_hashes'], <String>['h1', 'h2']);
+    });
+
+    test('a bare profile object is imported', () {
+      final ParseResult result = parseSubscriptionContent(
+        jsonEncode(<String, Object?>{
+          'name': 'Bare',
+          'peer': '1.2.3.4',
+          'vkHashes': <String>['h1'],
+          'password': 'secret',
+          'server_port': 443,
+          'mode': 'raw',
+        }),
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.name, 'Bare');
+      expect(proxy.outbound['peer'], '1.2.3.4:443');
+      expect(proxy.outbound['mode'], 'raw');
+      expect(proxy.outbound['vk_hashes'], <String>['h1']);
+    });
+
+    test('the app rawtun mode maps to the native raw mode', () {
+      final ParseResult result = parseSubscriptionContent(
+        jsonEncode(<String, Object?>{
+          'name': 'Raw',
+          'peer': '1.2.3.4',
+          'password': 'secret',
+          'mode': 'rawtun',
+        }),
+      );
+
+      expect(result.proxies.single.outbound['mode'], 'raw');
+    });
+
+    test('native qwdtt outbound passes through', () {
+      final ParseResult result = parseSubscriptionContent(
+        jsonEncode(<String, Object?>{
+          'outbounds': <Object?>[
+            <String, Object?>{
+              'type': 'qwdtt',
+              'tag': 'native',
+              'peer': '1.2.3.4:56000',
+              'password': 'secret',
+              'mode': 'wg',
+            },
+          ],
+        }),
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'qwdtt');
+      expect(proxy.outbound['tag'], 'native');
+      expect(proxy.outbound['peer'], '1.2.3.4:56000');
+    });
+
+    test('buildSingboxConfig keeps qwdtt outbounds', () {
+      final ParseResult result = parseSubscriptionContent(
+        'qwdtt://config?name=Free&peer=1.2.3.4&pass=secret',
+      );
+      final Map<String, Object?> config = jsonDecode(
+        buildSingboxConfig(result.proxies),
+      ) as Map<String, Object?>;
+      final List<Object?> outbounds = config['outbounds']! as List<Object?>;
+      final Map<Object?, Object?> qwdtt = outbounds
+          .cast<Map<Object?, Object?>>()
+          .firstWhere((Map<Object?, Object?> outbound) =>
+              outbound['type'] == 'qwdtt');
+      expect(qwdtt['peer'], '1.2.3.4:56000');
+      expect(qwdtt['password'], 'secret');
+    });
+  });
+
   group('tolerance', () {
     test('unparsable lines produce warnings and are skipped', () {
       final ParseResult result = parseSubscriptionContent(

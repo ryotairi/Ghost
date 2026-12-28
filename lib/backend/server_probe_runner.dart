@@ -151,6 +151,7 @@ class ServerProbeRunner {
     ClashApiClient Function(String baseUrl, String? secret)? clientFactory,
     this.readinessTimeout = const Duration(seconds: 15),
     this.concurrency = 6,
+    this.qwdttDeviceID,
   }) : clientFactory = clientFactory ?? _defaultClientFactory;
 
   /// Creates a platform-appropriate engine for one probe session.
@@ -162,6 +163,12 @@ class ServerProbeRunner {
 
   final Duration readinessTimeout;
   final int concurrency;
+
+  /// Resolves the install-wide qWDTT device id written into probe configs, so
+  /// a probe cannot bind a qWDTT password to a different random device than
+  /// the real tunnel. Null leaves the profile's value (or sing-box's random
+  /// fallback) untouched.
+  final String Function()? qwdttDeviceID;
 
   bool _busy = false;
   int _generation = 0;
@@ -243,6 +250,7 @@ class ServerProbeRunner {
         profile,
         apiPort: port,
         apiSecret: secret,
+        qwdttDeviceID: qwdttDeviceID?.call() ?? '',
       );
       final ServerProbeEngine engine = engineFactory();
       _engine = engine;
