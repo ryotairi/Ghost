@@ -1867,6 +1867,22 @@ void main() {
       expect(proxy.outbound['vk_hashes'], <String>['h1']);
     });
 
+    test('legacy wdtt:// links are imported', () {
+      final ParseResult result = parseSubscriptionContent(
+        'wdtt://1.2.3.4:56000:56002:9000:secret:vk-hash',
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.type, 'qwdtt');
+      expect(proxy.name, 'WDTT 1.2.3.4');
+      expect(proxy.outbound['peer'], '1.2.3.4:56000');
+      expect(proxy.outbound['direct_peer'], '1.2.3.4:56002');
+      expect(proxy.outbound['password'], 'secret');
+      expect(proxy.outbound['workers'], 9);
+      expect(proxy.outbound['mode'], 'wg');
+      expect(proxy.outbound['vk_hashes'], <String>['vk-hash']);
+    });
+
     test('the app rawtun mode maps to the native raw mode', () {
       final ParseResult result = parseSubscriptionContent(
         jsonEncode(<String, Object?>{
@@ -1877,7 +1893,39 @@ void main() {
         }),
       );
 
-      expect(result.proxies.single.outbound['mode'], 'raw');
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.outbound['mode'], 'raw');
+      expect(proxy.outbound['no_dtls'], true);
+      expect(proxy.outbound['raw_peer'], '1.2.3.4:56003');
+    });
+
+    test('qWDTT raw and direct ports are mapped to listener overrides', () {
+      final ParseResult result = parseSubscriptionContent(
+        'qwdtt://config?name=Raw&peer=1.2.3.4:56000&pass=secret'
+        '&mode=rawtun&raw=56013&direct=56012',
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.outbound['mode'], 'raw');
+      expect(proxy.outbound['raw_peer'], '1.2.3.4:56013');
+      expect(proxy.outbound['direct_peer'], '1.2.3.4:56012');
+    });
+
+    test('qWDTT JSON rawPort is mapped for a raw server', () {
+      final ParseResult result = parseSubscriptionContent(
+        jsonEncode(<String, Object?>{
+          'name': 'RawServer',
+          'peer': '1.2.3.4:56000',
+          'password': 'secret',
+          'mode': 'rawtun',
+          'rawPort': 56023,
+          'directPort': 56022,
+        }),
+      );
+
+      final ParsedProxy proxy = result.proxies.single;
+      expect(proxy.outbound['raw_peer'], '1.2.3.4:56023');
+      expect(proxy.outbound['direct_peer'], '1.2.3.4:56022');
     });
 
     test('native qwdtt outbound passes through', () {
@@ -1911,8 +1959,9 @@ void main() {
       final List<Object?> outbounds = config['outbounds']! as List<Object?>;
       final Map<Object?, Object?> qwdtt = outbounds
           .cast<Map<Object?, Object?>>()
-          .firstWhere((Map<Object?, Object?> outbound) =>
-              outbound['type'] == 'qwdtt');
+          .firstWhere(
+            (Map<Object?, Object?> outbound) => outbound['type'] == 'qwdtt',
+          );
       expect(qwdtt['peer'], '1.2.3.4:56000');
       expect(qwdtt['password'], 'secret');
     });

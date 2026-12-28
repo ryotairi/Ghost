@@ -995,6 +995,18 @@ String _qwdttPeerWithPort(String peer, Object? portValue) {
   return '$trimmed:${port.clamp(1, 65535)}';
 }
 
+/// Returns [peer] with its port replaced by [port], keeping an IPv6 host
+/// bracketed. Used to derive the raw/direct listener from the DTLS peer.
+String _qwdttPeerPort(String peer, int port) {
+  final MapEntry<String, int?> parsed = _parseHostPort(peer);
+  final String host = parsed.key.trim();
+  if (host.isEmpty) {
+    return peer;
+  }
+  final int safePort = port.clamp(1, 65535);
+  return host.contains(':') ? '[$host]:$safePort' : '$host:$safePort';
+}
+
 /// Normalizes the qWDTT app's connection mode names to the native outbound's
 /// `wg`/`raw`. The app stores raw mode as `rawtun` (and the Go client accepts
 /// that spelling), while links written by this app use `raw`.
@@ -1033,8 +1045,7 @@ void _mapQwdttProfile(
     state.warnings.add('Skipped qWDTT profile "$name": missing password.');
     return;
   }
-  final Object? portValue =
-      profile['dtls_port'] ?? profile['server_port'] ?? profile['port'];
+  final Object? portValue = profile['dtls_port'] ?? profile['server_port'];
   final int requestedWorkers =
       _toInt(profile['workers']) ?? _toInt(profile['workersPerHash']) ?? 9;
   final int workers = requestedWorkers.clamp(1, 10);
@@ -1046,18 +1057,37 @@ void _mapQwdttProfile(
   final List<String> hashes = _qwdttHashes(
     profile['hashes'] ?? profile['vkHashes'],
   );
-  final String mode = _string(profile['mode']).trim().toLowerCase();
+  final String mode = _qwdttMode(_string(profile['mode']).trim().toLowerCase());
   final Map<String, Object?> outbound = <String, Object?>{
     'type': 'qwdtt',
     'tag': name,
     'peer': _qwdttPeerWithPort(peer, portValue),
     'password': password,
     'workers': workers,
-    'mode': _qwdttMode(mode),
+    'mode': mode,
     'vk_auth': 'teams',
   };
-  if (profile['no_dtls'] == true || profile['notls'] == true) {
+  final bool noDtls =
+      profile['no_dtls'] == true || profile['notls'] == true || mode == 'raw';
+  if (noDtls) {
     outbound['no_dtls'] = true;
+  }
+  final Object? rawPortValue =
+      profile['raw'] ?? profile['rawPort'] ?? profile['raw_port'];
+  final int? rawPort = _toInt(rawPortValue);
+  if (mode == 'raw') {
+    // qWDTT's default raw listener. Keeping the DTLS peer separately lets the
+    // same profile fall back to wg mode without losing the server address.
+    outbound['raw_peer'] = _qwdttPeerPort(
+      peer,
+      rawPort != null && rawPort > 0 ? rawPort : 56003,
+    );
+  }
+  final Object? directPortValue =
+      profile['direct'] ?? profile['directPort'] ?? profile['direct_port'];
+  final int? directPort = _toInt(directPortValue);
+  if (directPort != null && directPort > 0) {
+    outbound['direct_peer'] = _qwdttPeerPort(peer, directPort);
   }
   if (hashes.isNotEmpty) {
     outbound['vk_hashes'] = hashes;
@@ -1700,6 +1730,8 @@ void _parseShareLink(String line, _ExtractState state) {
       _parseSsh(line, state.proxies, state.warnings);
     case 'ghost':
       _parseGhostLink(line, state);
+    case 'wdtt':
+      _parseLegacyWdttLink(line, state);
     case 'qwdtt':
       _parseQwdttLink(line, state);
     case 'ssr':
@@ -1709,10 +1741,58 @@ void _parseShareLink(String line, _ExtractState state) {
   }
 }
 
+/// Legacy `wdtt://<host>:<dtlsPort>:<directPort>:<localPort>:<password>:<hash>`
+/// links written by older WDTT clients. The local listen port is irrelevant to
+/// the native outbound; the direct port is kept as the no-DTLS listener.
+void _parseLegacyWdttLink(String line, _ExtractState state) {
+  final String body = line.substring('wdtt://'.length).split('#').first.trim();
+  final List<String> parts = body.split(':');
+  if (parts.length < 5) {
+    state.warnings.add('Skipped wdtt:// link: malformed fields.');
+    return;
+  }
+  final String host = parts[0].trim();
+  final int dtlsPort = int.tryParse(parts[1]) ?? 56000;
+  final int? directPort = int.tryParse(parts[2]);
+  final String password = parts[4];
+  final String hash = parts.length > 5 ? parts.sublist(5).join(':').trim() : '';
+  if (host.isEmpty || password.isEmpty) {
+    state.warnings.add('Skipped wdtt:// link: missing host or password.');
+    return;
+  }
+  final Map<String, Object?> outbound = <String, Object?>{
+    'type': 'qwdtt',
+    'tag': 'WDTT $host',
+    'peer': _qwdttPeerWithPort(host, dtlsPort),
+    'password': password,
+    'workers': 9,
+    'mode': 'wg',
+    'vk_auth': 'teams',
+  };
+  if (directPort != null && directPort > 0) {
+    outbound['direct_peer'] = _qwdttPeerPort(
+      outbound['peer']! as String,
+      directPort,
+    );
+  }
+  final List<String> hashes = _qwdttHashes(hash);
+  if (hashes.isNotEmpty) {
+    outbound['vk_hashes'] = hashes;
+    state.warnings.add(
+      'WDTT link "$host": VK call hashes are imported but the native client '
+      'uses the VK Teams guest credential flow.',
+    );
+  }
+  state.proxies.add(
+    ParsedProxy(name: 'WDTT $host', type: 'qwdtt', outbound: outbound),
+  );
+}
+
 /// `qwdtt://config?...` / `qwdtt:config?...` profile links. The qWDTT app
 /// exports `name`, `peer`, `hashes`, `workers`, `port`, `pass` and `dk`;
 /// `port` is the app's local listen port, not the server port, so it is not
-/// mapped to the outbound.
+/// mapped to the outbound. Optional `raw`/`direct` ports are the server's
+/// raw-IP and no-DTLS listeners.
 void _parseQwdttLink(String line, _ExtractState state) {
   final _Link? link = _splitLink(line);
   if (link == null) {
@@ -1741,20 +1821,43 @@ void _parseQwdttLink(String line, _ExtractState state) {
     );
   }
   final List<String> hashes = _qwdttHashes(query['hashes']);
+  final bool rawtun = query['rawtun'] == '1' || query['rawtun'] == 'true';
+  final String mode = _qwdttMode(
+    (query['mode'] ?? (rawtun ? 'raw' : '')).toLowerCase(),
+  );
+  final String peerWithPort = _qwdttPeerWithPort(
+    peer,
+    query['dtls_port'] ?? query['server_port'],
+  );
   final Map<String, Object?> outbound = <String, Object?>{
     'type': 'qwdtt',
     'tag': name,
-    'peer': _qwdttPeerWithPort(
-      peer,
-      query['dtls_port'] ?? query['server_port'],
-    ),
+    'peer': peerWithPort,
     'password': password,
     'workers': workers,
-    'mode': _qwdttMode((query['mode'] ?? '').toLowerCase()),
+    'mode': mode,
     'vk_auth': 'teams',
   };
-  if (query['no_dtls'] == '1' || query['no_dtls'] == 'true') {
+  final bool noDtls =
+      query['no_dtls'] == '1' ||
+      query['no_dtls'] == 'true' ||
+      query['notls'] == '1' ||
+      query['notls'] == 'true' ||
+      mode == 'raw';
+  if (noDtls) {
     outbound['no_dtls'] = true;
+  }
+  final int? rawPort = int.tryParse((query['raw'] ?? '').trim());
+  if (mode == 'raw') {
+    outbound['raw_peer'] = rawPort != null && rawPort > 0
+        ? _qwdttPeerPort(peerWithPort, rawPort)
+        : _qwdttPeerPort(peerWithPort, 56003);
+  }
+  final int? directPort = int.tryParse(
+    (query['direct'] ?? query['direct_port'] ?? '').trim(),
+  );
+  if (directPort != null && directPort > 0) {
+    outbound['direct_peer'] = _qwdttPeerPort(peerWithPort, directPort);
   }
   if (hashes.isNotEmpty) {
     outbound['vk_hashes'] = hashes;
