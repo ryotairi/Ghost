@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart' show SimplePublicKey;
 import 'package:http/http.dart' as http;
 
+import 'ghost_crypt.dart';
 import 'ghost_subscription_crypto.dart';
 import 'subscription_fetcher.dart';
 import 'subscription_info.dart';
@@ -202,8 +203,42 @@ Future<SubscriptionFetchResult> fetchWhitelistSubscriptionInput(
   http.Client? client,
   Duration timeout = const Duration(seconds: 30),
   String serverPublicKeyBase64 = ghostSubscriptionServerPublicKeyBase64,
+  String? cryptPrivateKeyBase64,
 }) async {
   final String url = input.trim();
+  if (isGhostCryptLink(url)) {
+    // Decrypt first, then seal each candidate subscription URL through the
+    // same whitelist transport; the first one that answers wins.
+    final GhostCryptPayload payload = await decodeGhostCryptLink(
+      url,
+      privateKeyBase64: cryptPrivateKeyBase64,
+    );
+    Object? lastError;
+    for (final String candidate in payload.urls) {
+      try {
+        final SubscriptionFetchResult result =
+            await fetchWhitelistSubscriptionInput(
+              candidate,
+              identityHeaders: identityHeaders,
+              client: client,
+              timeout: timeout,
+              serverPublicKeyBase64: serverPublicKeyBase64,
+              cryptPrivateKeyBase64: cryptPrivateKeyBase64,
+            );
+        return SubscriptionFetchResult(
+          body: result.body,
+          info: result.info,
+          suggestedName: payload.name,
+        );
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw Exception(
+      'No encrypted subscription URL answered'
+      '${lastError == null ? '' : ': $lastError'}',
+    );
+  }
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     return SubscriptionFetchResult(
       body: input,

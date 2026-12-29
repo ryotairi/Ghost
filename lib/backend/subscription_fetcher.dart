@@ -3,6 +3,7 @@
 
 import 'package:http/http.dart' as http;
 
+import 'ghost_crypt.dart';
 import 'subscription_info.dart';
 
 /// A subscription GET's body plus the metadata parsed from its headers.
@@ -11,13 +12,22 @@ import 'subscription_info.dart';
 /// [info] is what the server described about traffic/time/contacts in the
 /// response headers (see [SubscriptionInfo]).
 class SubscriptionFetchResult {
-  const SubscriptionFetchResult({required this.body, required this.info});
+  const SubscriptionFetchResult({
+    required this.body,
+    required this.info,
+    this.suggestedName,
+  });
 
   /// Raw response body as text.
   final String body;
 
   /// Subscription metadata parsed from the response headers.
   final SubscriptionInfo info;
+
+  /// Optional profile title carried by a `ghost://crypt1/...` link's
+  /// plaintext `name`. Null for ordinary subscription fetches; the add
+  /// dialog uses it only when the user leaves the profile name empty.
+  final String? suggestedName;
 }
 
 /// GETs [url] and returns the body together with the subscription metadata
@@ -69,19 +79,65 @@ Future<SubscriptionFetchResult> fetchSubscription(
 }
 
 /// Loads subscription content for [input]: an http(s) subscription URL is
-/// fetched with [identityHeaders], while a non-URL payload is treated as
-/// literal subscription/config text (no fetch, metadata only from its own
+/// fetched with [identityHeaders], a `ghost://crypt1/...` link is decrypted
+/// and its `urls` are tried in fail-over order (the first successful
+/// response wins), while any other non-URL payload is treated as literal
+/// subscription/config text (no fetch, metadata only from its own
 /// `#key: value` body directives, [SubscriptionInfo.fromBody]).
+///
+/// [cryptPrivateKeyBase64] overrides the embedded install private key for
+/// the crypt path (tests/tooling only); production calls omit it.
 Future<SubscriptionFetchResult> fetchSubscriptionInput(
   String input, {
   required Map<String, String> identityHeaders,
+  String? cryptPrivateKeyBase64,
 }) async {
   final String text = input.trim();
+  if (isGhostCryptLink(text)) {
+    return _fetchGhostCryptSubscription(
+      text,
+      identityHeaders: identityHeaders,
+      privateKeyBase64: cryptPrivateKeyBase64,
+    );
+  }
   if (text.startsWith('http://') || text.startsWith('https://')) {
     return fetchSubscription(text, headers: identityHeaders);
   }
   return SubscriptionFetchResult(
     body: input,
     info: SubscriptionInfo.fromBody(input),
+  );
+}
+
+/// Decrypts [link] and GETs its `urls` in order, returning the first
+/// successful response annotated with the link's optional profile title.
+Future<SubscriptionFetchResult> _fetchGhostCryptSubscription(
+  String link, {
+  required Map<String, String> identityHeaders,
+  String? privateKeyBase64,
+}) async {
+  final GhostCryptPayload payload = await decodeGhostCryptLink(
+    link,
+    privateKeyBase64: privateKeyBase64,
+  );
+  Object? lastError;
+  for (final String url in payload.urls) {
+    try {
+      final SubscriptionFetchResult result = await fetchSubscription(
+        url,
+        headers: identityHeaders,
+      );
+      return SubscriptionFetchResult(
+        body: result.body,
+        info: result.info,
+        suggestedName: payload.name,
+      );
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw Exception(
+    'No encrypted subscription URL answered'
+    '${lastError == null ? '' : ': $lastError'}',
   );
 }

@@ -115,6 +115,21 @@ Future<SimpleKeyPair> ghostKeyPairFromSeed(
 Future<Uint8List> sealGhostBox(
   List<int> plaintext,
   SimplePublicKey recipientPublicKey,
+) {
+  return sealGhostBoxWithInfo(
+    plaintext,
+    recipientPublicKey,
+    ghostSubscriptionHkdfInfo,
+  );
+}
+
+/// [sealGhostBox] with an explicit HKDF `info` domain separator (the same
+/// wire format). Used by `ghost://crypt1/<payload>` links, whose key is
+/// domain-separated from the /gh subscription protocol.
+Future<Uint8List> sealGhostBoxWithInfo(
+  List<int> plaintext,
+  SimplePublicKey recipientPublicKey,
+  String info,
 ) async {
   final X25519 x25519 = X25519();
   final SimpleKeyPair ephemeral = await x25519.newKeyPair();
@@ -123,7 +138,7 @@ Future<Uint8List> sealGhostBox(
     keyPair: ephemeral,
     remotePublicKey: recipientPublicKey,
   );
-  final SecretKey key = await _deriveGhostKey(shared);
+  final SecretKey key = await _deriveGhostKey(shared, info);
   final SecretBox box = await Chacha20.poly1305Aead().encrypt(
     plaintext,
     secretKey: key,
@@ -154,6 +169,20 @@ Future<String> sealGhostBoxHex(
 Future<Uint8List> openGhostBox(
   Uint8List sealed,
   SimpleKeyPair recipientKeyPair,
+) {
+  return openGhostBoxWithInfo(
+    sealed,
+    recipientKeyPair,
+    ghostSubscriptionHkdfInfo,
+  );
+}
+
+/// [openGhostBox] with the explicit HKDF `info` domain separator used by
+/// `ghost://crypt1/<payload>` links.
+Future<Uint8List> openGhostBoxWithInfo(
+  Uint8List sealed,
+  SimpleKeyPair recipientKeyPair,
+  String info,
 ) async {
   if (sealed.length < ghostSealedBoxMinBytes) {
     throw const FormatException('Ghost sealed box is too short');
@@ -189,7 +218,7 @@ Future<Uint8List> openGhostBox(
   if (sharedBytes.every((int byte) => byte == 0)) {
     throw const FormatException('Ghost sealed box shared secret is all zero');
   }
-  final SecretKey key = await _deriveGhostKey(shared);
+  final SecretKey key = await _deriveGhostKey(shared, info);
   try {
     final List<int> plain = await Chacha20.poly1305Aead().decrypt(
       SecretBox(cipherText, nonce: nonce, mac: Mac(mac)),
@@ -240,13 +269,12 @@ String bytesToLowercaseHex(List<int> bytes) {
 }
 
 /// HKDF-SHA256 over [shared] with an EMPTY salt (the `nonce` parameter of
-/// [Hkdf.deriveKey]) and the fixed protocol info string.
-Future<SecretKey> _deriveGhostKey(SecretKey shared) {
-  return Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
-    secretKey: shared,
-    nonce: const <int>[],
-    info: utf8.encode(ghostSubscriptionHkdfInfo),
-  );
+/// [Hkdf.deriveKey]) and the supplied protocol info string.
+Future<SecretKey> _deriveGhostKey(SecretKey shared, String info) {
+  return Hkdf(
+    hmac: Hmac.sha256(),
+    outputLength: 32,
+  ).deriveKey(secretKey: shared, nonce: const <int>[], info: utf8.encode(info));
 }
 
 /// Cryptographically secure random bytes (secure random nonces).

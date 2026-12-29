@@ -49,3 +49,7 @@ app.*.map.json
 
 /android/app/libs/libbox.aar
 /assets/singbox/
+
+# Local-only private key for ghost://crypt1 subscription links. Generate it
+# on the build machine with: node tool/ghost_crypt_keygen.js
+/lib/backend/ghost_crypt_private_key.dart

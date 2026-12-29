@@ -10,7 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:ghost_proxy/l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
+import '../backend/deep_links.dart';
 import '../backend/device_identity.dart';
+import '../backend/ghost_crypt.dart';
 import '../backend/platform_capabilities.dart';
 import '../backend/profile_store.dart';
 import '../backend/profile_sharing.dart';
@@ -580,7 +582,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
     _urlController.addListener(_onUrlChanged);
     final String? input = widget.initialInput;
     if (input == null || input.isEmpty) return;
-    if (input.startsWith('https://') || input.startsWith('http://')) {
+    if (input.startsWith('https://') ||
+        input.startsWith('http://') ||
+        isGhostCryptLink(input)) {
       _mode = _AddMode.remote;
       _urlController.text = input;
     } else {
@@ -613,6 +617,33 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
     final AppLocalizations l10n = context.l10n;
     if (_mode == _AddMode.paste) {
       final String text = _jsonController.text.trim();
+      // An add deep link always describes an import target: a crypt or
+      // http(s) subscription belongs in the remote flow (so the profile
+      // keeps a refreshable remoteUrl), while anything else is parsed as a
+      // pasted config/share link below.
+      final String? fromAdd = decodeGhostAddDeepLink(text);
+      if (fromAdd != null) {
+        if (isGhostCryptLink(fromAdd) ||
+            fromAdd.startsWith('http://') ||
+            fromAdd.startsWith('https://')) {
+          _urlController.text = fromAdd;
+          setState(() {
+            _mode = _AddMode.remote;
+          });
+          return _resolveConfig();
+        }
+        _jsonController.text = fromAdd;
+        return _resolveConfig();
+      }
+      // A crypt link pasted directly into the JSON tab also belongs to the
+      // remote flow.
+      if (isGhostCryptLink(text)) {
+        _urlController.text = text;
+        setState(() {
+          _mode = _AddMode.remote;
+        });
+        return _resolveConfig();
+      }
       final ParseResult parsed = parseSubscriptionContent(text);
       if (parsed.proxies.isNotEmpty) {
         _pendingWarnings = List<String>.of(parsed.warnings);
@@ -659,10 +690,12 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
       final ParseResult parsed = parseSubscriptionContent(payload);
       if (parsed.proxies.isNotEmpty) {
         _pendingWarnings = List<String>.of(parsed.warnings);
-        // The provider's own title (profile-title header or a body
-        // directive) names the subscription better than an arbitrary first
-        // server, so prefer it when the field was left empty.
-        _defaultName = _preferredName(parsed.proxies.first.name);
+        // The link author's `name` is the explicit profile title, so it wins
+        // over both the provider's profile-title and the first proxy name;
+        // ordinary subscriptions keep the existing provider-title
+        // preference. The user's name field still wins (see [_create]).
+        _defaultName =
+            result.suggestedName ?? _preferredName(parsed.proxies.first.name);
         return buildSingboxConfig(
           parsed.proxies,
           wrappers: parsed.wrappers,
@@ -1079,8 +1112,9 @@ Future<Profile> _fetchUpdatedProfile(
   required Map<String, String> headers,
   SubscriptionUpdateMode mode = SubscriptionUpdateMode.direct,
 }) async {
-  // The stored remote value is passed to the fetcher unchanged; only plain
-  // http(s) subscription URLs are fetched.
+  // The stored remote value is passed to the fetcher unchanged; plain
+  // http(s) URLs are fetched directly and ghost://crypt1/... links are
+  // decrypted and fail over across their `urls` list.
   final Future<SubscriptionFetchResult> result;
   switch (mode) {
     case SubscriptionUpdateMode.direct:
@@ -1131,10 +1165,16 @@ Future<void> showAddProfileDialog(
   BuildContext context, {
   String? initialInput,
 }) {
+  // `ghost://add/...` deep links carry either the payload directly or its
+  // base64/base64url encoding; unwrap here so every caller (FAB, QR scan,
+  // Android intent) shares one add path.
+  final String? input = initialInput == null
+      ? null
+      : (decodeGhostAddDeepLink(initialInput) ?? initialInput);
   return showDialog<void>(
     context: context,
     builder: (BuildContext dialogContext) =>
-        _AddProfileDialog(initialInput: initialInput),
+        _AddProfileDialog(initialInput: input),
   );
 }
 

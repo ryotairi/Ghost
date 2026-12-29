@@ -1340,6 +1340,45 @@ void main() {
       expect(proxy.outbound['verbose'], true);
     });
 
+    test('jitsi-turn outbounds and their detour chains are imported', () {
+      const String text =
+          '{"outbounds":['
+          '{"type":"vless","tag":"node-hidden","server":"a.example.com",'
+          '"server_port":443,"uuid":"u","detour":"turn-hidden"},'
+          '{"type":"jitsi-turn","tag":"turn-hidden","server":"turn.example.com",'
+          '"server_port":443,"password":"secret",'
+          '"room_url":"https://meet.example.com/room","mtu":1300}'
+          '],"route":{"final":"node-hidden"}}';
+
+      final ParseResult result = parseSubscriptionContent(text);
+
+      expect(result.warnings, isEmpty);
+      expect(result.proxies, hasLength(2));
+      final ParsedProxy turn = result.proxies[1];
+      expect(turn.type, 'jitsi-turn');
+      expect(turn.name, 'turn-hidden');
+      expect(turn.isEndpoint, false);
+      expect(turn.outbound['type'], 'jitsi-turn');
+      expect(turn.outbound['server'], 'turn.example.com');
+      expect(turn.outbound['server_port'], 443);
+      expect(turn.outbound['password'], 'secret');
+      expect(turn.outbound['mtu'], 1300);
+
+      final Map<String, Object?> config = jsonDecode(
+        buildSingboxConfig(result.proxies, routeFinal: result.routeFinal),
+      ) as Map<String, Object?>;
+      final List<Map<String, Object?>> outbounds =
+          (config['outbounds']! as List<Object?>)
+              .cast<Map<String, Object?>>();
+      Map<String, Object?> outbound(String tag) => outbounds.firstWhere(
+        (Map<String, Object?> entry) => entry['tag'] == tag,
+      );
+
+      expect(outbound('turn-hidden')['type'], 'jitsi-turn');
+      expect(outbound('node-hidden')['detour'], 'turn-hidden');
+      expect((config['route']! as Map)['final'], 'node-hidden');
+    });
+
     test('slipstream outbounds are imported without an unsupported warning', () {
       const String text =
           '{"outbounds":['

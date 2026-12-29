@@ -151,6 +151,10 @@ const Set<String> _supportedTypes = <String>{
   // sing-box-extended native outbound; imported verbatim with its
   // room_url/key/transport/device_id and tuning fields.
   'jitsi',
+  // sing-box-extended Jitsi TURN tunnel outbound; carries a KCP/Noise
+  // stream through Jitsi TURN relays. Imported verbatim so a VLESS entry
+  // can keep it as its `detour`.
+  'jitsi-turn',
   // Native qWDTT client outbound (TURN + RTP-obfs + WireGuard/raw).
   'qwdtt',
   // sing-box-extended native DNS-tunnel outbound; imported verbatim with

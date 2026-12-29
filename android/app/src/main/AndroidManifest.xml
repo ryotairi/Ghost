@@ -41,6 +41,16 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Deep links: ghost://add/<link or base64/base64url>. The
+                 payload may embed a ghost://crypt1/... encrypted
+                 subscription link. Only the "add" host is accepted; QR
+                 scanning handles other ghost:// links. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="ghost" android:host="add"/>
+            </intent-filter>
         </activity>
 
         <!-- The sing-box engine service. In TUN mode it is the VpnService

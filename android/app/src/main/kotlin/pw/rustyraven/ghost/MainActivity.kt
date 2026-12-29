@@ -7,10 +7,11 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
-import android.graphics.Bitmap
+import android.os.Bundle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.flutter.embedding.android.FlutterActivity
@@ -85,7 +86,18 @@ class MainActivity : FlutterActivity() {
         /** MethodChannel answering the Material You accent color. */
         const val SYSTEM_UI_CHANNEL = "ghost_proxy/systemui"
         const val SHARING_CHANNEL = "ghost_proxy/sharing"
+
+        /** EventChannel replaying `ghost://add/...` launch/deep links. */
+        const val DEEP_LINK_CHANNEL = "ghost_proxy/deeplinks"
         const val REQUEST_VPN_PERMISSION = 1001
+
+        /** Latest `ghost://add/...` intent not yet delivered to Dart. */
+        @Volatile
+        private var pendingDeepLink: String? = null
+
+        /** Active Dart listener for [DEEP_LINK_CHANNEL], if any. */
+        @Volatile
+        private var deepLinkSink: EventChannel.EventSink? = null
     }
 
     /** Config queued while the system VPN consent dialog is on screen. */
@@ -156,6 +168,22 @@ class MainActivity : FlutterActivity() {
                 TunVpnService.statusSink = null
             }
         })
+        // Deep links: `ghost://add/...` is buffered from the launch intent
+        // (or onNewIntent) and replayed when Dart starts listening. The
+        // Dart side unwraps the payload and opens the add-profile dialog.
+        EventChannel(
+            messenger,
+            DEEP_LINK_CHANNEL,
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                deepLinkSink = events
+                deliverPendingDeepLink()
+            }
+
+            override fun onCancel(arguments: Any?) {
+                deepLinkSink = null
+            }
+        })
         // System accent surface: answers Dart's `getAccentColor` with the
         // Material You accent (`system_accent1_500`) as an ARGB int on
         // Android 12+, null below. Never answers an error: the Dart side
@@ -216,6 +244,55 @@ class MainActivity : FlutterActivity() {
                 )
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /**
+     * Handles the cold-start launch intent once. [configureFlutterEngine]
+     * runs inside [super.onCreate], so the deep-link channel is registered
+     * before this buffers the link; Dart receives it on first listen.
+     * Recreations (a non-null [savedInstanceState]) must not replay it.
+     */
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            handleDeepLinkIntent(intent)
+        }
+    }
+
+    /**
+     * Warm-start deep links. `launchMode="singleTop"` keeps the activity
+     * alive, so a tapped `ghost://add/...` arrives here instead of in a new
+     * instance; push it to the live Dart listener.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    /**
+     * Buffers one `ghost://add/...` intent and delivers it when Dart is
+     * listening. Only `ghost://add/...` reaches this method: the manifest
+     * intent filter restricts the scheme to `ghost` and the host to `add`.
+     */
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (!"ghost".equals(data.scheme, ignoreCase = true)) return
+        if (!"add".equals(data.host, ignoreCase = true)) return
+        pendingDeepLink = data.toString()
+        deliverPendingDeepLink()
+    }
+
+    /** Sends the buffered deep link exactly once, when a sink is attached. */
+    private fun deliverPendingDeepLink() {
+        val sink = deepLinkSink ?: return
+        val link = pendingDeepLink ?: return
+        try {
+            sink.success(link)
+            pendingDeepLink = null
+        } catch (_: Throwable) {
+            // Keep the link buffered; a re-attached engine replays it.
         }
     }
 

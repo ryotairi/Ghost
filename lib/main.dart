@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backend/app_links.dart';
 import 'backend/app_settings.dart';
+import 'backend/deep_links.dart';
 import 'backend/device_identity.dart';
 import 'backend/platform_capabilities.dart';
 import 'backend/profile_store.dart';
@@ -24,6 +25,7 @@ import 'pages/connections_page.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/linux_sudo_dialog.dart';
 import 'pages/logs_page.dart';
+import 'pages/profiles_page.dart';
 import 'pages/settings_device_identity_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/shell_navigation.dart';
@@ -243,9 +245,26 @@ class _GhostShellState extends State<GhostShell> {
 
   bool _disposed = false;
 
+  /// Android `ghost://add/...` deep-link subscription and the payload
+  /// buffered until the startup dialogs (first-run Telegram invitation) are
+  /// out of the way.
+  StreamSubscription<String>? _deepLinkSubscription;
+  String? _pendingDeepLinkInput;
+  bool _startupFlowComplete = false;
+  bool _deepLinkDialogOpen = false;
+
   @override
   void initState() {
     super.initState();
+    if (PlatformCapabilities.current.isAndroid) {
+      _deepLinkSubscription = ghostDeepLinks().listen(
+        _onGhostDeepLink,
+        onError: (Object _) {
+          // A missing native channel (desktop build, plugin hot-reload) must
+          // never crash the shell; QR/paste import still works.
+        },
+      );
+    }
     // The invitation is offered once after the first frame: the shell (and
     // the [ThemeController] it reads the prefs through) must be mounted
     // below the MaterialApp before the dialog can be built. The automatic
@@ -258,6 +277,37 @@ class _GhostShellState extends State<GhostShell> {
       _attachElevationPrompt();
       _runStartupFlow();
     });
+  }
+
+  /// Buffers a `ghost://add/...` link and opens the add dialog once startup
+  /// is done. Non-add links are ignored (the manifest only routes add links
+  /// here anyway).
+  void _onGhostDeepLink(String raw) {
+    final String? input = decodeGhostAddDeepLink(raw);
+    if (input == null || input.isEmpty || _disposed) {
+      return;
+    }
+    _pendingDeepLinkInput = input;
+    if (_startupFlowComplete) {
+      unawaited(_maybeShowPendingDeepLink());
+    }
+  }
+
+  Future<void> _maybeShowPendingDeepLink() async {
+    final String? input = _pendingDeepLinkInput;
+    if (input == null || _deepLinkDialogOpen || _disposed || !mounted) {
+      return;
+    }
+    _pendingDeepLinkInput = null;
+    _deepLinkDialogOpen = true;
+    try {
+      await showAddProfileDialog(context, initialInput: input);
+    } finally {
+      _deepLinkDialogOpen = false;
+    }
+    if (_pendingDeepLinkInput != null && mounted && !_disposed) {
+      unawaited(_maybeShowPendingDeepLink());
+    }
   }
 
   /// Controller whose Linux TUN connects may need a sudo password; the
@@ -286,6 +336,10 @@ class _GhostShellState extends State<GhostShell> {
 
   Future<void> _runStartupFlow() async {
     await _maybeOfferTelegram();
+    _startupFlowComplete = true;
+    // Show a deep-linked add dialog before the automatic update check so
+    // the two dialogs never stack on a cold start.
+    await _maybeShowPendingDeepLink();
     await _maybeCheckForUpdates();
   }
 
@@ -585,6 +639,8 @@ class _GhostShellState extends State<GhostShell> {
   @override
   void dispose() {
     _disposed = true;
+    _deepLinkSubscription?.cancel();
+    _deepLinkSubscription = null;
     ShellDrawerHost.clear();
     _promptConnection?.linuxPasswordPrompt = null;
     _promptConnection = null;
