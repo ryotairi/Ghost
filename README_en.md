@@ -11,8 +11,7 @@
 - **All subscriptions in one place.** Paste a link, paste a config, or scan a QR code on Android. Refresh one subscription or all of them at once.
 - **Traffic and expiry at a glance.** If your provider reports them, Ghost shows how much you have used, how much is left and when the subscription ends.
 - **Clear server selection.** Servers are grouped by subscription, with each server's ping right next to it.
-- **Support for links you already have.** Including *encrypted* links for Happ and v2rayTun — Ghost decrypts them for you.
-- **Many protocols.** VLESS (including REALITY and XHTTP), Shadowsocks, tunneling over Jitsi (olcrtc), slipstream (DNS tunneling) and more — see the full list in the [ghost-box](https://source.extera.xyz/rustyraven/ghost-box) repository.
+- **Many protocols.** VLESS (including REALITY and XHTTP), Shadowsocks, tunneling over Jitsi (olcrtc/TURN), qWDTT, slipstream (DNS tunneling) and more — see the full list in the [ghost-box](https://source.extera.xyz/rustyraven/ghost-box) repository.
 - **Extra protection with WARP.** Put Cloudflare WARP at the end of the chain so that even your proxy provider sees less.
 - **Split tunneling (Android).** Choose which apps go through the tunnel and which connect directly.
 - **Your own rules.** Route sites, IPs, ports and apps through the proxy, directly, or block them — without touching the config.
